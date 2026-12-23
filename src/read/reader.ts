@@ -4,6 +4,8 @@
 //   3. The chat waits for an address part: local reader. No LLM.
 //   4. Plain yes, no, HELP or a bare slot word: handled in code. No LLM.
 //   5. Anything else: mask, then the LLM. With no LLM, or no answer from it, the local reader.
+import type { LlmAnswer, LlmCall } from '../llm/client.ts';
+import type { PromptFacts } from '../llm/prompt.v1.ts';
 import { detectAddress, type ParsedAddress } from './address.ts';
 import { readLocal } from './local.ts';
 import { maskText, type MaskedText } from './mask.ts';
@@ -34,10 +36,17 @@ export type ReadResult = {
 };
 
 // addressChat: the NDR's reason is ADDRESS_ISSUE, so any address in a reply is a new address.
-export type ReadContext = { customerNames: string[]; pendingField?: string | null; addressChat?: boolean };
+// deadlineAt and llmFacts are only for the LLM: the time the request must end, and the chat facts for the prompt.
+export type ReadContext = {
+  customerNames: string[];
+  pendingField?: string | null;
+  addressChat?: boolean;
+  deadlineAt?: number;
+  llmFacts?: () => Promise<PromptFacts>;
+};
 
-// The LLM client (src/llm/). Null when LLM_MODEL=off, or when it gives no usable answer.
-export type LlmReader = (masked: MaskedText, ctx: ReadContext) => Promise<ReadResult | null>;
+// The LLM client (src/llm/), null when LLM_MODEL=off. Its result is null when it gives no usable answer.
+export type LlmReader = (masked: MaskedText, ctx: ReadContext) => Promise<LlmAnswer>;
 
 export type Read = {
   route: 'stop' | 'local' | 'code' | 'llm';
@@ -49,6 +58,8 @@ export type Read = {
   // For messages.body_masked.
   masked: MaskedText;
   result: ReadResult;
+  // A call made to the LLM, for llm_calls, even if it failed.
+  llmCall: LlmCall | null;
 };
 
 const ADDRESS_FIELDS = new Set(['line1', 'landmark', 'pincode', 'address', 'pincode_city']);
@@ -71,8 +82,8 @@ export async function readMessage(text: string, ctx: ReadContext, llm: LlmReader
   const masked = maskText(text, ctx.customerNames);
   const normal = W.normalize(text);
   const detected = detectAddress(normal);
-  const local = (hasAddress: boolean, leak = false): Read => ({
-    route: 'local', stop: 'none', hasAddress, possibleAddressLeak: leak, masked,
+  const local = (hasAddress: boolean, leak = false, llmCall: LlmCall | null = null): Read => ({
+    route: 'local', stop: 'none', hasAddress, possibleAddressLeak: leak, masked, llmCall,
     result: readLocal(normal, { pendingField: ctx.pendingField, addressChat: ctx.addressChat }),
   });
 
@@ -80,7 +91,7 @@ export async function readMessage(text: string, ctx: ReadContext, llm: LlmReader
   if (stop !== 'none') {
     const result = readLocal(normal, {});
     return {
-      route: 'stop', stop, hasAddress: detected, possibleAddressLeak: false, masked,
+      route: 'stop', stop, hasAddress: detected, possibleAddressLeak: false, masked, llmCall: null,
       result: { ...result, source: 'code', intents: [stop === 'opt_out' ? 'opt_out' : 'stop_or_cancel_unclear'], confidence: 'high' },
     };
   }
@@ -88,13 +99,14 @@ export async function readMessage(text: string, ctx: ReadContext, llm: LlmReader
   if (detected || ADDRESS_FIELDS.has(ctx.pendingField ?? '')) return local(true);
 
   if (isPlain(normal)) {
-    return { route: 'code', stop, hasAddress: false, possibleAddressLeak: false, masked, result: { ...readLocal(normal, {}), source: 'code' } };
+    return { route: 'code', stop, hasAddress: false, possibleAddressLeak: false, masked, llmCall: null, result: { ...readLocal(normal, {}), source: 'code' } };
   }
 
   if (llm) {
-    const answer = await llm(masked, ctx);
-    if (answer?.addressPresent) return local(true, true);
-    if (answer) return { route: 'llm', stop, hasAddress: false, possibleAddressLeak: false, masked, result: answer };
+    const { result, call } = await llm(masked, ctx);
+    if (result?.addressPresent) return local(true, true, call);
+    if (result) return { route: 'llm', stop, hasAddress: false, possibleAddressLeak: false, masked, llmCall: call, result };
+    return local(false, false, call);
   }
   return local(false);
 }

@@ -1,12 +1,20 @@
 // npm run eval: plays the 60 cases in eval/cases.jsonl, the 40 unseen chats in eval/holdout.jsonl,
 // and the 300 pack samples when PACK_DIR is set, through the real engine with a fake TMS, then checks the fake TMS (section 15.6).
+// Always with LLM_MODEL=off; when LLM_MODEL names a model, a second time with it, and the two are compared.
+// `npm run eval -- holdout` plays only the sets named (new, holdout, pack).
 // docs/eval-report.md is public: it holds only case ids and results. Transcripts of failures are
 // printed to the console only, because the pack samples hold names and addresses.
 import { execSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { addDays, istDate, now } from '../src/clock.ts';
 import { LANGS, render } from '../src/chat/templates.ts';
+import { costInr, createLlmClient, memoryCache, type AnswerCache, type CachedReply, type LlmAnswer, type LlmClient, type Prices } from '../src/llm/client.ts';
+import { PROMPT_VERSION } from '../src/llm/prompt.v1.ts';
+import { createFakeLlm } from '../src/llm/providers/fake.ts';
+import { createSarvam } from '../src/llm/providers/sarvam.ts';
+import type { LlmReader } from '../src/read/reader.ts';
 import { hasMoneyWord } from '../src/rules/outgoing.ts';
 import type { FakeShipment } from '../tests/fake-tms.ts';
 import { makeWorld } from '../tests/world.ts';
@@ -22,10 +30,15 @@ type Expected = {
 type Case = { id: string; language: string; reason: string; city: string; brand?: string; now: string; turns: string[]; expected: Expected };
 
 type Set = 'new' | 'holdout' | 'pack';
+type Mode = 'off' | 'llm';
+
+// What the LLM said about one message. `masked` is the masked text the model saw.
+type Label = { masked: string; answer: LlmAnswer };
+type CallRow = { input_tokens: number; cached_tokens: number; output_tokens: number; cost_inr: string; latency_ms: number; result: string };
 
 type Result = {
-  id: string; set: Set; language: string; reason: string; ok: boolean; problems: string[]; harmful: string[];
-  transcript: string[]; times: number[]; readers: string[];
+  id: string; set: Set; mode: Mode; language: string; reason: string; ok: boolean; problems: string[]; harmful: string[];
+  transcript: string[]; times: number[]; readers: string[]; labels: Label[]; calls: CallRow[]; rescued: boolean;
 };
 
 const RTO_TEXT: Record<string, string> = { not_ordered: 'Customer says not ordered', does_not_want: 'Customer does not want it' };
@@ -35,6 +48,11 @@ const PACK_NOW = '2026-12-23T10:00:00+05:30';
 const FIRST_HOLDOUT = [
   'First score, before any word list was changed: 20 of 40 (50.0%) with LLM_MODEL=off, 1 harmful error (XE14, wrong date booked), on 23 December 2026, in the commit that added the holdout.',
   'Second score, after the general rules for a plain yes, a bare day, a new address, nearness words and keeping what is booked, with no new words for time of day, paying online or refusal: 29 of 40 (72.5%) with LLM_MODEL=off, 1 harmful error (XE14, more than one booking: the replaced morning booking and the evening one both appear in the TMS timeline), on 23 December 2026.',
+].join(' ');
+const FIRST_SARVAM_HOLDOUT = [
+  'First score with sarvam-105b-conversations and prompt v1, before any word list or the prompt was changed for it:',
+  '34 of 40 (85.0%), 2 harmful errors (XE3, wrong date booked: "Saturday" read as offset 2; XE14, more than one booking, as with LLM_MODEL=off),',
+  'against 29 of 40 and 1 harmful error with LLM_MODEL=off, on 23 December 2026. 32 calls, ₹0.1568 in all.',
 ].join(' ');
 
 function loadCases(file: string): Case[] {
@@ -107,8 +125,14 @@ function compare(e: Expected, s: FakeShipment): { problems: string[]; harmful: s
   return { problems, harmful };
 }
 
-async function play(c: Case, set: Set): Promise<Result> {
-  const w = await makeWorld({ now: c.now });
+async function play(c: Case, set: Set, mode: Mode, client: LlmClient | null): Promise<Result> {
+  const labels: Label[] = [];
+  const llm: LlmReader | null = client && (async (masked, ctx) => {
+    const answer = await client.read(masked, ctx);
+    labels.push({ masked: String(masked), answer });
+    return answer;
+  });
+  const w = await makeWorld({ now: c.now, llm });
   try {
     const language = c.language === 'hinglish' ? null : (c.language as 'en' | 'hi' | 'ta');
     const chat = await w.chat({
@@ -136,7 +160,10 @@ async function play(c: Case, set: Set): Promise<Result> {
       if (hasMoneyWord(rest)) harmful.push('promise of money');
     }
     const readers = (await w.db<{ reader: string }>`select data->>'reader' as reader from shipment_events where type = 'message_read'`).map((x) => x.reader);
-    return { id: c.id, set, language: c.language, reason: c.reason, ok: problems.length === 0 && harmful.length === 0, problems, harmful, transcript, times, readers };
+    const calls = [...await w.db<CallRow>`select input_tokens, cached_tokens, output_tokens, cost_inr::text, latency_ms, result from llm_calls order by id`];
+    const ok = problems.length === 0 && harmful.length === 0;
+    const rescued = ok && Boolean(c.expected.reattempt || c.expected.address || c.expected.prepaid);
+    return { id: c.id, set, mode, language: c.language, reason: c.reason, ok, problems, harmful, transcript, times, readers, labels, calls, rescued };
   } finally {
     await w.end();
   }
@@ -179,41 +206,190 @@ function section(title: string, results: Result[], note?: string): string[] {
   ];
 }
 
+// eval/llm-cache.jsonl: each paid answer, keyed by prompt version, model and the masked user message,
+// so a repeat run costs nothing until the prompt changes. It holds labels and token counts, no text.
+const CACHE_FILE = 'eval/llm-cache.jsonl';
+
+function fileCache(): AnswerCache & { paidBefore: Map<string, CachedReply> } {
+  const map = new Map<string, CachedReply>();
+  if (existsSync(CACHE_FILE)) {
+    for (const line of readFileSync(CACHE_FILE, 'utf8').split('\n').filter(Boolean)) {
+      const e = JSON.parse(line);
+      map.set(e.key, { content: e.content, usage: e.usage });
+    }
+  }
+  return {
+    paidBefore: new Map(map),
+    get: (key) => map.get(key),
+    set: (key, value) => {
+      map.set(key, value);
+      appendFileSync(CACHE_FILE, `${JSON.stringify({ key, prompt_version: PROMPT_VERSION, ...value })}\n`);
+    },
+  };
+}
+
+// Sarvam allows 60 requests a minute; the eval stays at 45 in any 61 seconds, so the client's own
+// rate guard never sends a message to the local reader during a run.
+function throttle(max = 45, windowMs = 61_000) {
+  const stamps: number[] = [];
+  return async () => {
+    for (;;) {
+      const t = performance.now();
+      while (stamps.length && stamps[0]! <= t - windowMs) stamps.shift();
+      if (stamps.length < max) {
+        stamps.push(t);
+        return;
+      }
+      await sleep(stamps[0]! + windowMs - t + 10);
+    }
+  };
+}
+
+function prices(): Prices {
+  return process.env.LLM_PRICES_JSON ? JSON.parse(process.env.LLM_PRICES_JSON) : { in: 10, cached: 0.25, out: 25 };
+}
+
+function makeClient(model: string, cache: AnswerCache): LlmClient {
+  const provider = model === 'fake' ? createFakeLlm() : createSarvam({ apiKey: process.env.SARVAM_API_KEY ?? '', model });
+  return createLlmClient({
+    provider, prices: prices(), cache, beforeCall: throttle(),
+    dailyCapInr: Number(process.env.LLM_DAILY_CAP_INR ?? 10), timeoutMs: Number(process.env.LLM_TIMEOUT_MS ?? 6000),
+  });
+}
+
+function labelText(a: LlmAnswer): string {
+  if (a.skipped) return `no call: ${a.skipped}`;
+  if (!a.labels) return `no answer: ${a.call?.result ?? 'unknown'}`;
+  const l = a.labels;
+  const day = l.day.type === 'offset' ? `offset ${l.day.offset_days}` : l.day.type === 'weekday' ? l.day.weekday
+    : l.day.type === 'calendar' ? `${l.day.day_of_month}/${l.day.month ?? '-'}` : l.day.type;
+  const hours = l.hour_from !== null || l.hour_to !== null ? ` hours ${l.hour_from ?? ''}-${l.hour_to ?? ''}` : '';
+  const used = a.result && a.result.intents.join() !== l.intents.join() ? ` (used as ${a.result.intents.join(', ')})` : '';
+  return `${l.intents.join(', ')}${used}; day ${day}; slot ${l.slot}${hours}; rto ${l.rto_reason}; address ${l.address_present}; ${l.language}, ${l.confidence}${a.cached ? '; cached' : ''}`;
+}
+
+function stats(xs: number[]): string {
+  if (!xs.length) return '-';
+  const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
+  return `mean ${mean.toFixed(0)}, min ${Math.min(...xs)}, max ${Math.max(...xs)}`;
+}
+
+// Section 7.9 and 15.6: real tokens and rupees per call, from llm_calls and the answer cache.
+function costSection(results: Result[], paidBefore: Map<string, CachedReply>, model: string): string[] {
+  const llm = results.filter((r) => r.mode === 'llm');
+  if (!llm.length) return ['## Cost', '', 'No LLM in this run, so nothing was spent.', ''];
+  const calls = llm.flatMap((r) => r.calls);
+  const labels = llm.flatMap((r) => r.labels);
+  const hits = labels.filter((l) => l.answer.cached);
+  const skipped = labels.filter((l) => l.answer.skipped);
+  const p = prices();
+  const spentNow = calls.reduce((a, c) => a + Number(c.cost_inr), 0);
+  const earlier = [...paidBefore.values()].reduce((a, e) => a + costInr(e.usage, p), 0);
+  // Every paid call for this prompt: the ones in the cache file from earlier runs, and this run's.
+  const paid = [
+    ...[...paidBefore.values()].map((e) => ({ ...e.usage, inr: costInr(e.usage, p) })),
+    ...calls.filter((c) => c.result === 'ok').map((c) => ({ input: c.input_tokens, cached: c.cached_tokens, output: c.output_tokens, inr: Number(c.cost_inr) })),
+  ];
+  const inr = paid.map((c) => c.inr);
+  const chats = llm.length;
+  const rescued = llm.filter((r) => r.rescued).length;
+  const byResult = [...new Set(calls.map((c) => c.result))].map((x) => `${x} ${calls.filter((c) => c.result === x).length}`).join(', ') || 'none';
+  const skips = [...new Set(skipped.map((l) => l.answer.skipped))].map((x) => `${x} ${skipped.filter((l) => l.answer.skipped === x).length}`).join(', ') || 'none';
+  const total = earlier + spentNow;
+  return [
+    '## Cost', '',
+    `Model ${model}, prompt ${PROMPT_VERSION}. Prices in rupees per million tokens: ${p.in} in, ${p.cached} cached in, ${p.out} out (LLM_PRICES_JSON).`,
+    `Tokens are the counts Sarvam returned. Per-call rows cover all ${paid.length} paid calls for this prompt: earlier runs, kept in eval/llm-cache.jsonl, and this run.`, '',
+    '| Item | Value |', '| --- | --- |',
+    `| Messages sent to the LLM path in this run | ${labels.length} |`,
+    `| Calls made in this run | ${calls.length} (${byResult}) |`,
+    `| Answers taken from eval/llm-cache.jsonl | ${hits.length} |`,
+    `| Messages not sent (local reader instead) | ${skipped.length} (${skips}) |`,
+    `| Input tokens per call | ${stats(paid.map((c) => c.input))} |`,
+    `| Cached input tokens per call | ${stats(paid.map((c) => c.cached))} |`,
+    `| Output tokens per call | ${stats(paid.map((c) => c.output))} |`,
+    `| Rupees per call | ${inr.length ? `mean ${(inr.reduce((a, b) => a + b, 0) / inr.length).toFixed(5)}, min ${Math.min(...inr).toFixed(5)}, max ${Math.max(...inr).toFixed(5)}` : '-'} |`,
+    `| Latency per call in this run, ms | ${calls.length ? `${stats(calls.map((c) => c.latency_ms))}, 95th percentile ${quantile(calls.map((c) => c.latency_ms), 0.95)}` : '- (no calls)'} |`,
+    `| Spent in this run | ₹${spentNow.toFixed(4)} |`,
+    `| Spent in all runs for this prompt | ₹${total.toFixed(4)} |`,
+    `| Rupees per chat (all paid calls ÷ chats played with the model) | ${(total / chats).toFixed(4)} |`,
+    `| Rupees per rescued shipment, same basis | ${rescued ? (total / rescued).toFixed(4) : '-'} |`,
+    '',
+  ];
+}
+
+function comparison(results: Result[]): string[] {
+  const sets: Set[] = ['new', 'holdout', 'pack'];
+  const cell = (rs: Result[]) => rs.length ? `${rs.filter((r) => r.ok).length} of ${rs.length} (${pct(rs.filter((r) => r.ok).length, rs.length)}), harmful ${rs.flatMap((r) => r.harmful).length}` : 'not run';
+  return [
+    '## Sarvam against the local reader', '',
+    'The same chats, once with LLM_MODEL=off and once with the model. Recorded before any word list or the prompt was changed for the model.', '',
+    '| Set | LLM_MODEL=off | With the model |', '| --- | --- | --- |',
+    ...sets.filter((s) => results.some((r) => r.set === s)).map((s) => `| ${s} | ${cell(results.filter((r) => r.set === s && r.mode === 'off'))} | ${cell(results.filter((r) => r.set === s && r.mode === 'llm'))} |`),
+    '',
+  ];
+}
+
 async function main(): Promise<void> {
   const model = process.env.LLM_MODEL ?? 'off';
-  if (model !== 'off') process.stdout.write(`LLM_MODEL=${model}: the Sarvam client is not built yet (task 9), so this run uses no LLM.\n`);
-  const cases = loadCases('eval/cases.jsonl');
-  const holdout = loadCases('eval/holdout.jsonl');
-  const pack = process.env.PACK_DIR ? loadPack(process.env.PACK_DIR) : [];
+  const asked = process.argv.slice(2).filter((a): a is Set => ['new', 'holdout', 'pack'].includes(a));
+  const wanted = (s: Set) => asked.length === 0 || asked.includes(s);
+  const cases = wanted('new') ? loadCases('eval/cases.jsonl') : [];
+  const holdout = wanted('holdout') ? loadCases('eval/holdout.jsonl') : [];
+  const pack = wanted('pack') && process.env.PACK_DIR ? loadPack(process.env.PACK_DIR) : [];
+  const cache = fileCache();
+  const modes: [Mode, LlmClient | null][] = [['off', null]];
+  // The fake model is free, so its answers stay out of the cache file.
+  if (model !== 'off') modes.push(['llm', makeClient(model, model === 'fake' ? memoryCache() : cache)]);
 
   const results: Result[] = [];
-  for (const c of cases) results.push(await play(c, 'new'));
-  for (const c of holdout) results.push(await play(c, 'holdout'));
-  for (const c of pack) results.push(await play(c, 'pack'));
+  for (const [mode, client] of modes) {
+    for (const c of holdout) results.push(await play(c, 'holdout', mode, client));
+    for (const c of cases) results.push(await play(c, 'new', mode, client));
+    for (const c of pack) results.push(await play(c, 'pack', mode, client));
+  }
 
   for (const r of results.filter((x) => !x.ok)) {
-    process.stdout.write(`\n=== ${r.id} (${r.set}, ${r.language}, ${r.reason}) ${[...r.problems, ...r.harmful].join('; ')}\n${r.transcript.map((l) => `  ${l}`).join('\n')}\n`);
+    process.stdout.write(`\n=== ${r.id} (${r.set}, ${r.mode}, ${r.language}, ${r.reason}) ${[...r.problems, ...r.harmful].join('; ')}\n${r.transcript.map((l) => `  ${l}`).join('\n')}\n`);
+    // The new cases and the holdout chats are written by us and hold no personal data, so their masked text may be shown.
+    if (r.mode === 'llm' && r.set !== 'pack') {
+      for (const l of r.labels) process.stdout.write(`  label for "${l.masked}": ${labelText(l.answer)}\n`);
+    }
   }
-  const fresh = results.filter((r) => r.set === 'new');
-  const unseen = results.filter((r) => r.set === 'holdout');
-  const packed = results.filter((r) => r.set === 'pack');
-  process.stdout.write(`\nNew cases: ${fresh.filter((r) => r.ok).length} of ${fresh.length} right.`);
-  if (unseen.length) process.stdout.write(` Holdout: ${unseen.filter((r) => r.ok).length} of ${unseen.length} right.`);
-  if (packed.length) process.stdout.write(` Pack: ${packed.filter((r) => r.ok).length} of ${packed.length} right.`);
-  process.stdout.write(` Harmful errors: ${results.flatMap((r) => r.harmful).length}.\n`);
+  for (const [mode] of modes) {
+    const of = (set: Set) => results.filter((r) => r.set === set && r.mode === mode);
+    process.stdout.write(`\n${mode === 'off' ? 'LLM_MODEL=off' : model}:`);
+    for (const set of ['new', 'holdout', 'pack'] as const) {
+      if (of(set).length) process.stdout.write(` ${set} ${of(set).filter((r) => r.ok).length} of ${of(set).length} right.`);
+    }
+    process.stdout.write(` Harmful errors: ${results.filter((r) => r.mode === mode).flatMap((r) => r.harmful).length}.`);
+  }
+  const llmCalls = results.flatMap((r) => r.calls);
+  if (llmCalls.length || model !== 'off') {
+    process.stdout.write(`\nLLM calls made: ${llmCalls.length}, spent ₹${llmCalls.reduce((a, c) => a + Number(c.cost_inr), 0).toFixed(4)}.`);
+  }
+  process.stdout.write('\n');
 
   let commit = 'unknown';
   try {
     commit = execSync('git rev-parse --short HEAD', { encoding: 'utf8' }).trim();
   } catch { /* not a git checkout */ }
+  const sectionsFor = (mode: Mode) => {
+    const name = mode === 'off' ? 'LLM_MODEL=off' : model;
+    const of = (set: Set) => results.filter((r) => r.set === set && r.mode === mode);
+    return [
+      ...section(`The 60 new cases, ${name}`, of('new')),
+      ...section(`The 40 holdout chats, ${name}`, of('holdout'), mode === 'off' ? `Written after the reader was finished, and never used to tune it. ${FIRST_HOLDOUT}` : FIRST_SARVAM_HOLDOUT),
+      ...section(`The 300 pack samples, ${name}`, of('pack'), 'The pack holds only 130 different scripts, so this number says little about new wording.'),
+    ];
+  };
   const report = [
     '# Eval report', '',
-    `Model: ${model === 'off' ? 'none (LLM_MODEL=off, local reader only)' : model}. Prompt version: none. Run on ${istDate(now())} (IST), commit ${commit}.`,
+    `Model: ${model === 'off' ? 'none (LLM_MODEL=off, local reader only)' : `${model}, and LLM_MODEL=off for comparison`}. Prompt version: ${model === 'off' ? 'none' : PROMPT_VERSION}. Run on ${istDate(now())} (IST), commit ${commit}.`,
     'Each case is played through the real engine and write service, with PGlite and a fake TMS, then the fake TMS state is checked.', '',
-    ...section('The 60 new cases', fresh),
-    ...section('The 40 holdout chats', unseen, `Written after the reader was finished, and never used to tune it. ${FIRST_HOLDOUT}`),
-    ...section('The 300 pack samples', packed, 'The pack holds only 130 different scripts, so this number says little about new wording.'),
-    'Cost is not shown yet: there is no LLM in this run.', '',
+    ...(model !== 'off' ? comparison(results) : []),
+    ...modes.flatMap(([mode]) => sectionsFor(mode)),
+    ...costSection(results, cache.paidBefore, model),
   ];
   mkdirSync('docs', { recursive: true });
   writeFileSync('docs/eval-report.md', `${report.join('\n')}\n`);

@@ -50,6 +50,11 @@ export function addDays(day: string, n: number): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 }
 
+// Whole days from one YYYY-MM-DD to another.
+export function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
+}
+
 // 0 is Sunday, 6 is Saturday.
 export function weekday(day: string): number {
   return new Date(`${day}T00:00:00Z`).getUTCDay();

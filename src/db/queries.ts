@@ -1,5 +1,6 @@
 // Every SQL statement of the app, one function each (except metrics.sql).
 import { createHash } from 'node:crypto';
+import type { LlmCall } from '../llm/client.ts';
 import type { Db } from './client.ts';
 
 export type WriteKind = 'reattempt' | 'address' | 'prepaid' | 'rto' | 'opt_out';
@@ -531,6 +532,30 @@ export async function saveOptOut(
     on conflict do nothing
     returning id`;
   return rows.map((r) => r.id);
+}
+
+// ---------- LLM calls (section 7.9) ----------
+
+// The last few messages before the one being read, oldest first, for the LLM prompt.
+export async function recentMessages(db: Db, conversationId: string, limit: number) {
+  const rows = await db<{ sender: string; template_key: string | null; body_masked: string; has_address: boolean }>`
+    select sender, template_key, body_masked, has_address from messages
+    where conversation_id = ${conversationId} order by seq desc limit ${limit}`;
+  return [...rows].reverse();
+}
+
+export async function insertLlmCall(db: Db, c: LlmCall & { conversationId: string; messageId: string }): Promise<void> {
+  await db`
+    insert into llm_calls (conversation_id, message_id, provider, model, prompt_version, input_tokens, cached_tokens,
+      output_tokens, cost_inr, latency_ms, result)
+    values (${c.conversationId}, ${c.messageId}, ${c.provider}, ${c.model}, ${c.promptVersion}, ${c.inputTokens},
+      ${c.cachedTokens}, ${c.outputTokens}, ${c.costInr}, ${c.latencyMs}, ${c.result})`;
+}
+
+// Rupees spent since a moment, to restore the daily cap after a start.
+export async function llmCostSince(db: Db, since: Date): Promise<number> {
+  const [row] = await db<{ inr: string }>`select coalesce(sum(cost_inr), 0)::text as inr from llm_calls where created_at >= ${since}`;
+  return Number(row!.inr);
 }
 
 // ---------- pincode cache: "served" answers only ----------

@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { istDate, now } from '../clock.ts';
 import type { Db } from '../db/client.ts';
 import * as q from '../db/queries.ts';
+import { historyLines, lastQuestion, proposalSummary, type PromptFacts } from '../llm/prompt.v1.ts';
 import { readMessage, type LlmReader, type ReadResult } from '../read/reader.ts';
 import { THANKS } from '../read/words.ts';
 import type { SlotCloses, Slot } from '../rules/dates.ts';
@@ -463,18 +464,35 @@ export function createEngine(deps: EngineDeps) {
     return { nextAction: null, nextActionAt: null };
   }
 
+  // What the LLM prompt may know about the chat (section 7.2): no name, city, AWB or pincode.
+  async function llmFacts(c: q.ChatContext): Promise<PromptFacts> {
+    const proposal = c.state === 'confirming' ? await q.openProposal(db, c.id) : undefined;
+    return {
+      reasonCode: c.reason_code,
+      itemName: c.item_name,
+      brand: c.brand_name,
+      lastQuestion: lastQuestion(c),
+      proposalSummary: proposalSummary(proposal?.actions, istDate(now())),
+      history: historyLines(await q.recentMessages(db, c.id, 4)),
+    };
+  }
+
   async function handleCustomerMessage(conversationId: string, text: string, opts: TurnOptions): Promise<{ messages: string[] }> {
     return queued(conversationId, async () => {
       const c = await q.chatContext(db, conversationId);
       if (!c) throw new Error('no such conversation');
       const read = await readMessage(
         text,
-        { customerNames: [c.customer_name], pendingField: c.pending_field, addressChat: c.reason_code === 'ADDRESS_ISSUE' },
+        {
+          customerNames: [c.customer_name], pendingField: c.pending_field, addressChat: c.reason_code === 'ADDRESS_ISSUE',
+          deadlineAt: opts.deadlineAt, llmFacts: () => llmFacts(c),
+        },
         deps.llm,
       );
       const msg = await q.insertMessage(db, {
         conversationId, sender: 'customer', body: text, bodyMasked: String(read.masked), hasAddress: read.hasAddress, clientMsgId: opts.clientMsgId ?? null,
       });
+      if (read.llmCall) await q.insertLlmCall(db, { ...read.llmCall, conversationId, messageId: msg.id });
       const ev = (type: string, data: Record<string, unknown>) =>
         q.insertEvent(db, { tenantId: c.tenant_id, shipmentId: c.shipment_id, conversationId, type, actor: 'customer', data });
       await ev('message_received', { seq: msg.seq, has_address: read.hasAddress });

@@ -12,7 +12,7 @@ function spyLlm(answer: ReadResult | null = llmAnswer) {
   const seen: string[] = [];
   const llm: LlmReader = vi.fn(async (masked: MaskedText) => {
     seen.push(String(masked));
-    return answer;
+    return { result: answer, call: null };
   });
   return { llm, seen };
 }

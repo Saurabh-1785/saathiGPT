@@ -21,3 +21,6 @@ The demo page makes one call and shows an error if it fails.
 
 **23 December. Opt-out per phone, with one exception.** STOP covers the person, so `phone_hash` is an HMAC of the 10 digits and every shipment with that phone gets its own `opt_out` write.
 The one phone that every sandbox NDR shares is listed in `SHARED_TEST_PHONES`; for it the hash covers the phone and the AWB, so one test STOP does not silence other test customers.
+
+**23 December. Our own messages in the LLM history.** Section 7.2 asks for masked "us:" lines, but our texts hold the city, the name, the pincode and the address read-back, which 7.2 also says are never sent.
+So each "us:" line is only the template key, such as `[ask.day_slot]`; customer lines stay masked, and an address message is `[ADDRESS MESSAGE]`.
