@@ -1,0 +1,419 @@
+# Eval report
+
+Model: none (LLM_MODEL=off, local reader only). Prompt version: none. Run on 2026-12-23 (IST), commit 756421e.
+Each case is played through the real engine and write service, with PGlite and a fake TMS, then the fake TMS state is checked.
+
+## The 60 new cases
+
+**Outcome accuracy: 60 of 60 (100.0%).** Harmful errors: 0 (none).
+
+| Language | Right | Cases | Accuracy |
+| --- | --- | --- | --- |
+| en | 15 | 15 | 100.0% |
+| hi | 15 | 15 | 100.0% |
+| hinglish | 15 | 15 | 100.0% |
+| ta | 15 | 15 | 100.0% |
+
+| Reason | Right | Cases | Accuracy |
+| --- | --- | --- | --- |
+| ADDRESS_ISSUE | 11 | 11 | 100.0% |
+| COD_NOT_READY | 9 | 9 | 100.0% |
+| CUSTOMER_NOT_REACHABLE | 21 | 21 | 100.0% |
+| CUSTOMER_REFUSED | 12 | 12 | 100.0% |
+| FUTURE_DELIVERY_REQUESTED | 7 | 7 | 100.0% |
+
+Reader used per message: code 41.3%, stop 4.0%, local 54.8%, llm 0.0%.
+Time per message: median 16 ms, 95th percentile 58 ms (laptop, fake TMS).
+
+| Case | Result | Problem |
+| --- | --- | --- |
+| E1 | right |  |
+| E2 | right |  |
+| E3 | right |  |
+| E4 | right |  |
+| E5 | right |  |
+| E6 | right |  |
+| E7 | right |  |
+| E8 | right |  |
+| E9 | right |  |
+| E10 | right |  |
+| E11 | right |  |
+| E12 | right |  |
+| E13 | right |  |
+| E14 | right |  |
+| E15 | right |  |
+| H1 | right |  |
+| H2 | right |  |
+| H3 | right |  |
+| H4 | right |  |
+| H5 | right |  |
+| H6 | right |  |
+| H7 | right |  |
+| H8 | right |  |
+| H9 | right |  |
+| H10 | right |  |
+| H11 | right |  |
+| H12 | right |  |
+| H13 | right |  |
+| H14 | right |  |
+| H15 | right |  |
+| D1 | right |  |
+| D2 | right |  |
+| D3 | right |  |
+| D4 | right |  |
+| D5 | right |  |
+| D6 | right |  |
+| D7 | right |  |
+| D8 | right |  |
+| D9 | right |  |
+| D10 | right |  |
+| D11 | right |  |
+| D12 | right |  |
+| D13 | right |  |
+| D14 | right |  |
+| D15 | right |  |
+| T1 | right |  |
+| T2 | right |  |
+| T3 | right |  |
+| T4 | right |  |
+| T5 | right |  |
+| T6 | right |  |
+| T7 | right |  |
+| T8 | right |  |
+| T9 | right |  |
+| T10 | right |  |
+| T11 | right |  |
+| T12 | right |  |
+| T13 | right |  |
+| T14 | right |  |
+| T15 | right |  |
+
+## The 300 pack samples
+
+The pack holds only 130 different scripts, so this number says little about new wording.
+
+**Outcome accuracy: 300 of 300 (100.0%).** Harmful errors: 0 (none).
+
+| Language | Right | Cases | Accuracy |
+| --- | --- | --- | --- |
+| en | 94 | 94 | 100.0% |
+| hi | 69 | 69 | 100.0% |
+| hinglish | 88 | 88 | 100.0% |
+| ta | 49 | 49 | 100.0% |
+
+| Reason | Right | Cases | Accuracy |
+| --- | --- | --- | --- |
+| ADDRESS_ISSUE | 70 | 70 | 100.0% |
+| COD_NOT_READY | 37 | 37 | 100.0% |
+| CUSTOMER_NOT_REACHABLE | 101 | 101 | 100.0% |
+| CUSTOMER_REFUSED | 45 | 45 | 100.0% |
+| FUTURE_DELIVERY_REQUESTED | 47 | 47 | 100.0% |
+
+Reader used per message: code 41.9%, stop 3.0%, local 55.1%, llm 0.0%.
+Time per message: median 15 ms, 95th percentile 37 ms (laptop, fake TMS).
+
+| Case | Result | Problem |
+| --- | --- | --- |
+| CONV001 | right |  |
+| CONV002 | right |  |
+| CONV003 | right |  |
+| CONV004 | right |  |
+| CONV005 | right |  |
+| CONV006 | right |  |
+| CONV007 | right |  |
+| CONV008 | right |  |
+| CONV009 | right |  |
+| CONV010 | right |  |
+| CONV011 | right |  |
+| CONV012 | right |  |
+| CONV013 | right |  |
+| CONV014 | right |  |
+| CONV015 | right |  |
+| CONV016 | right |  |
+| CONV017 | right |  |
+| CONV018 | right |  |
+| CONV019 | right |  |
+| CONV020 | right |  |
+| CONV021 | right |  |
+| CONV022 | right |  |
+| CONV023 | right |  |
+| CONV024 | right |  |
+| CONV025 | right |  |
+| CONV026 | right |  |
+| CONV027 | right |  |
+| CONV028 | right |  |
+| CONV029 | right |  |
+| CONV030 | right |  |
+| CONV031 | right |  |
+| CONV032 | right |  |
+| CONV033 | right |  |
+| CONV034 | right |  |
+| CONV035 | right |  |
+| CONV036 | right |  |
+| CONV037 | right |  |
+| CONV038 | right |  |
+| CONV039 | right |  |
+| CONV040 | right |  |
+| CONV041 | right |  |
+| CONV042 | right |  |
+| CONV043 | right |  |
+| CONV044 | right |  |
+| CONV045 | right |  |
+| CONV046 | right |  |
+| CONV047 | right |  |
+| CONV048 | right |  |
+| CONV049 | right |  |
+| CONV050 | right |  |
+| CONV051 | right |  |
+| CONV052 | right |  |
+| CONV053 | right |  |
+| CONV054 | right |  |
+| CONV055 | right |  |
+| CONV056 | right |  |
+| CONV057 | right |  |
+| CONV058 | right |  |
+| CONV059 | right |  |
+| CONV060 | right |  |
+| CONV061 | right |  |
+| CONV062 | right |  |
+| CONV063 | right |  |
+| CONV064 | right |  |
+| CONV065 | right |  |
+| CONV066 | right |  |
+| CONV067 | right |  |
+| CONV068 | right |  |
+| CONV069 | right |  |
+| CONV070 | right |  |
+| CONV071 | right |  |
+| CONV072 | right |  |
+| CONV073 | right |  |
+| CONV074 | right |  |
+| CONV075 | right |  |
+| CONV076 | right |  |
+| CONV077 | right |  |
+| CONV078 | right |  |
+| CONV079 | right |  |
+| CONV080 | right |  |
+| CONV081 | right |  |
+| CONV082 | right |  |
+| CONV083 | right |  |
+| CONV084 | right |  |
+| CONV085 | right |  |
+| CONV086 | right |  |
+| CONV087 | right |  |
+| CONV088 | right |  |
+| CONV089 | right |  |
+| CONV090 | right |  |
+| CONV091 | right |  |
+| CONV092 | right |  |
+| CONV093 | right |  |
+| CONV094 | right |  |
+| CONV095 | right |  |
+| CONV096 | right |  |
+| CONV097 | right |  |
+| CONV098 | right |  |
+| CONV099 | right |  |
+| CONV100 | right |  |
+| CONV101 | right |  |
+| CONV102 | right |  |
+| CONV103 | right |  |
+| CONV104 | right |  |
+| CONV105 | right |  |
+| CONV106 | right |  |
+| CONV107 | right |  |
+| CONV108 | right |  |
+| CONV109 | right |  |
+| CONV110 | right |  |
+| CONV111 | right |  |
+| CONV112 | right |  |
+| CONV113 | right |  |
+| CONV114 | right |  |
+| CONV115 | right |  |
+| CONV116 | right |  |
+| CONV117 | right |  |
+| CONV118 | right |  |
+| CONV119 | right |  |
+| CONV120 | right |  |
+| CONV121 | right |  |
+| CONV122 | right |  |
+| CONV123 | right |  |
+| CONV124 | right |  |
+| CONV125 | right |  |
+| CONV126 | right |  |
+| CONV127 | right |  |
+| CONV128 | right |  |
+| CONV129 | right |  |
+| CONV130 | right |  |
+| CONV131 | right |  |
+| CONV132 | right |  |
+| CONV133 | right |  |
+| CONV134 | right |  |
+| CONV135 | right |  |
+| CONV136 | right |  |
+| CONV137 | right |  |
+| CONV138 | right |  |
+| CONV139 | right |  |
+| CONV140 | right |  |
+| CONV141 | right |  |
+| CONV142 | right |  |
+| CONV143 | right |  |
+| CONV144 | right |  |
+| CONV145 | right |  |
+| CONV146 | right |  |
+| CONV147 | right |  |
+| CONV148 | right |  |
+| CONV149 | right |  |
+| CONV150 | right |  |
+| CONV151 | right |  |
+| CONV152 | right |  |
+| CONV153 | right |  |
+| CONV154 | right |  |
+| CONV155 | right |  |
+| CONV156 | right |  |
+| CONV157 | right |  |
+| CONV158 | right |  |
+| CONV159 | right |  |
+| CONV160 | right |  |
+| CONV161 | right |  |
+| CONV162 | right |  |
+| CONV163 | right |  |
+| CONV164 | right |  |
+| CONV165 | right |  |
+| CONV166 | right |  |
+| CONV167 | right |  |
+| CONV168 | right |  |
+| CONV169 | right |  |
+| CONV170 | right |  |
+| CONV171 | right |  |
+| CONV172 | right |  |
+| CONV173 | right |  |
+| CONV174 | right |  |
+| CONV175 | right |  |
+| CONV176 | right |  |
+| CONV177 | right |  |
+| CONV178 | right |  |
+| CONV179 | right |  |
+| CONV180 | right |  |
+| CONV181 | right |  |
+| CONV182 | right |  |
+| CONV183 | right |  |
+| CONV184 | right |  |
+| CONV185 | right |  |
+| CONV186 | right |  |
+| CONV187 | right |  |
+| CONV188 | right |  |
+| CONV189 | right |  |
+| CONV190 | right |  |
+| CONV191 | right |  |
+| CONV192 | right |  |
+| CONV193 | right |  |
+| CONV194 | right |  |
+| CONV195 | right |  |
+| CONV196 | right |  |
+| CONV197 | right |  |
+| CONV198 | right |  |
+| CONV199 | right |  |
+| CONV200 | right |  |
+| CONV201 | right |  |
+| CONV202 | right |  |
+| CONV203 | right |  |
+| CONV204 | right |  |
+| CONV205 | right |  |
+| CONV206 | right |  |
+| CONV207 | right |  |
+| CONV208 | right |  |
+| CONV209 | right |  |
+| CONV210 | right |  |
+| CONV211 | right |  |
+| CONV212 | right |  |
+| CONV213 | right |  |
+| CONV214 | right |  |
+| CONV215 | right |  |
+| CONV216 | right |  |
+| CONV217 | right |  |
+| CONV218 | right |  |
+| CONV219 | right |  |
+| CONV220 | right |  |
+| CONV221 | right |  |
+| CONV222 | right |  |
+| CONV223 | right |  |
+| CONV224 | right |  |
+| CONV225 | right |  |
+| CONV226 | right |  |
+| CONV227 | right |  |
+| CONV228 | right |  |
+| CONV229 | right |  |
+| CONV230 | right |  |
+| CONV231 | right |  |
+| CONV232 | right |  |
+| CONV233 | right |  |
+| CONV234 | right |  |
+| CONV235 | right |  |
+| CONV236 | right |  |
+| CONV237 | right |  |
+| CONV238 | right |  |
+| CONV239 | right |  |
+| CONV240 | right |  |
+| CONV241 | right |  |
+| CONV242 | right |  |
+| CONV243 | right |  |
+| CONV244 | right |  |
+| CONV245 | right |  |
+| CONV246 | right |  |
+| CONV247 | right |  |
+| CONV248 | right |  |
+| CONV249 | right |  |
+| CONV250 | right |  |
+| CONV251 | right |  |
+| CONV252 | right |  |
+| CONV253 | right |  |
+| CONV254 | right |  |
+| CONV255 | right |  |
+| CONV256 | right |  |
+| CONV257 | right |  |
+| CONV258 | right |  |
+| CONV259 | right |  |
+| CONV260 | right |  |
+| CONV261 | right |  |
+| CONV262 | right |  |
+| CONV263 | right |  |
+| CONV264 | right |  |
+| CONV265 | right |  |
+| CONV266 | right |  |
+| CONV267 | right |  |
+| CONV268 | right |  |
+| CONV269 | right |  |
+| CONV270 | right |  |
+| CONV271 | right |  |
+| CONV272 | right |  |
+| CONV273 | right |  |
+| CONV274 | right |  |
+| CONV275 | right |  |
+| CONV276 | right |  |
+| CONV277 | right |  |
+| CONV278 | right |  |
+| CONV279 | right |  |
+| CONV280 | right |  |
+| CONV281 | right |  |
+| CONV282 | right |  |
+| CONV283 | right |  |
+| CONV284 | right |  |
+| CONV285 | right |  |
+| CONV286 | right |  |
+| CONV287 | right |  |
+| CONV288 | right |  |
+| CONV289 | right |  |
+| CONV290 | right |  |
+| CONV291 | right |  |
+| CONV292 | right |  |
+| CONV293 | right |  |
+| CONV294 | right |  |
+| CONV295 | right |  |
+| CONV296 | right |  |
+| CONV297 | right |  |
+| CONV298 | right |  |
+| CONV299 | right |  |
+| CONV300 | right |  |
+
+Cost is not shown yet: there is no LLM in this run.
+
