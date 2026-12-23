@@ -182,6 +182,16 @@ describe('confirming', () => {
     expect(await c.proposal()).toBeUndefined();
   });
 
+  it('a "no" drops the declined goal, so a new request after it is not a contradiction (H13)', async () => {
+    const c = await w.chat({ reason: 'CUSTOMER_REFUSED', city: 'Delhi', language: 'hi' });
+    await c.say('cancel kar do');
+    await c.say('nahi');
+    expect(await c.say('accha kal dopahar bhej do')).toEqual(['kal, Thu 24 Dec, dopahar ko delivery book kar doon? Confirm karne ke liye HAAN likhiye.']);
+    await c.say('haan');
+    expect(c.tms().next_attempt).toEqual({ date: '2026-12-24', slot: 'afternoon' });
+    expect(c.tms().status).toBe('REATTEMPT_SCHEDULED');
+  });
+
   it('(c) a rejected date ends in confirming with a new open proposal, so "yes" books it', async () => {
     const c = await w.chat({ city: 'Pune', language: 'en' });
     await c.say('tomorrow evening');

@@ -339,7 +339,9 @@ export function createEngine(deps: EngineDeps) {
         if (d.dayNote === 'too_far') return handoff(t, 'other');
         move(t, 'collecting');
         t.c.pending_field = 'intent';
-        t.c.draft = { ...d, question: render('ask.after_no', t.lang) };
+        // The declined goal is dropped; the details already given stay.
+        const { goals: _goals, contradiction: _c, ...kept } = d;
+        t.c.draft = { ...kept, question: render('ask.after_no', t.lang) };
         say(t, 'ask.after_no', render('ask.after_no', t.lang));
         return;
       }

@@ -26,17 +26,28 @@ function wrap(runner: Runner, root: PGliteInterface): Db {
   });
 }
 
-// Migrating takes seconds, so each test file migrates once and every test gets a fresh clone.
-let template: Promise<PGliteInterface> | undefined;
+// One migrated database per test file (or eval run), emptied before each use. A new PGlite per test
+// used about 1.7 GB per file, more than a 4 GB laptop has when several files run at once.
+let shared: Promise<PGliteInterface> | undefined;
 
-async function migratedTemplate(): Promise<PGliteInterface> {
+async function migrated(): Promise<PGliteInterface> {
   const pg = await PGlite.create();
   await migrate(wrap(pg, pg), 'migrations');
   return pg;
 }
 
+async function empty(pg: PGliteInterface): Promise<void> {
+  const tables = await pg.query<{ name: string }>(
+    "select tablename as name from pg_tables where schemaname = 'public' and tablename <> 'schema_migrations'",
+  );
+  // TRUNCATE does not fire the row trigger that keeps shipment_events append-only.
+  await pg.exec(`truncate ${tables.rows.map((t) => `"${t.name}"`).join(', ')} restart identity cascade`);
+}
+
 export async function testDb(): Promise<Db> {
-  template ??= migratedTemplate();
-  const pg = await (await template).clone();
-  return wrap(pg, pg);
+  shared ??= migrated();
+  const pg = await shared;
+  await empty(pg);
+  // end() leaves the shared database open for the next test.
+  return Object.assign(wrap(pg, pg), { end: async () => {} });
 }
