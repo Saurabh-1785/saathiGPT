@@ -1,6 +1,6 @@
 # Eval report
 
-Model: none (LLM_MODEL=off, local reader only). Prompt version: none. Run on 2026-12-23 (IST), commit 756421e.
+Model: none (LLM_MODEL=off, local reader only). Prompt version: none. Run on 2026-12-23 (IST), commit a48e2db.
 Each case is played through the real engine and write service, with PGlite and a fake TMS, then the fake TMS state is checked.
 
 ## The 60 new cases
@@ -23,7 +23,7 @@ Each case is played through the real engine and write service, with PGlite and a
 | FUTURE_DELIVERY_REQUESTED | 7 | 7 | 100.0% |
 
 Reader used per message: code 41.3%, stop 4.0%, local 54.8%, llm 0.0%.
-Time per message: median 16 ms, 95th percentile 58 ms (laptop, fake TMS).
+Time per message: median 11 ms, 95th percentile 28 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -88,6 +88,73 @@ Time per message: median 16 ms, 95th percentile 58 ms (laptop, fake TMS).
 | T14 | right |  |
 | T15 | right |  |
 
+## The 40 holdout chats
+
+Written after the reader was finished, and never used to tune it. First score, before any word list was changed: 20 of 40 (50.0%) with LLM_MODEL=off, 1 harmful error (XE14), on 23 December 2026, in the commit that added the holdout.
+
+**Outcome accuracy: 20 of 40 (50.0%).** Harmful errors: 1 (wrong date booked: 1).
+
+| Language | Right | Cases | Accuracy |
+| --- | --- | --- | --- |
+| en | 5 | 14 | 35.7% |
+| hi | 2 | 6 | 33.3% |
+| hinglish | 10 | 13 | 76.9% |
+| ta | 3 | 7 | 42.9% |
+
+| Reason | Right | Cases | Accuracy |
+| --- | --- | --- | --- |
+| ADDRESS_ISSUE | 3 | 5 | 60.0% |
+| COD_NOT_READY | 2 | 6 | 33.3% |
+| CUSTOMER_NOT_REACHABLE | 9 | 17 | 52.9% |
+| CUSTOMER_REFUSED | 2 | 6 | 33.3% |
+| FUTURE_DELIVERY_REQUESTED | 4 | 6 | 66.7% |
+
+Reader used per message: code 37.5%, stop 3.4%, local 59.1%, llm 0.0%.
+Time per message: median 8 ms, 95th percentile 20 ms (laptop, fake TMS).
+
+| Case | Result | Problem |
+| --- | --- | --- |
+| XE1 | wrong | no re-attempt booked |
+| XE2 | wrong | no re-attempt booked |
+| XE3 | right |  |
+| XE4 | wrong | address not updated |
+| XE5 | right |  |
+| XE6 | wrong | not switched to prepaid |
+| XE7 | wrong | no re-attempt booked |
+| XE8 | wrong | no RTO |
+| XE9 | wrong | no re-attempt booked |
+| XE10 | right |  |
+| XE11 | wrong | no re-attempt booked |
+| XE12 | right |  |
+| XE13 | right |  |
+| XE14 | wrong | booked 2026-12-24 morning, expected 2026-12-24 evening; wrong date booked |
+| XH1 | wrong | no re-attempt booked |
+| XH2 | wrong | no re-attempt booked |
+| XH3 | wrong | no re-attempt booked |
+| XH4 | right |  |
+| XH5 | right |  |
+| XH6 | right |  |
+| XH7 | right |  |
+| XH8 | right |  |
+| XH9 | right |  |
+| XH10 | right |  |
+| XH11 | right |  |
+| XH12 | right |  |
+| XH13 | right |  |
+| XD1 | wrong | no re-attempt booked |
+| XD2 | right |  |
+| XD3 | wrong | not switched to prepaid |
+| XD4 | wrong | no RTO |
+| XD5 | wrong | address not updated |
+| XD6 | right |  |
+| XT1 | wrong | no re-attempt booked |
+| XT2 | wrong | no re-attempt booked |
+| XT3 | wrong | not switched to prepaid |
+| XT4 | wrong | no RTO |
+| XT5 | right |  |
+| XT6 | right |  |
+| XT7 | right |  |
+
 ## The 300 pack samples
 
 The pack holds only 130 different scripts, so this number says little about new wording.
@@ -110,7 +177,7 @@ The pack holds only 130 different scripts, so this number says little about new 
 | FUTURE_DELIVERY_REQUESTED | 47 | 47 | 100.0% |
 
 Reader used per message: code 41.9%, stop 3.0%, local 55.1%, llm 0.0%.
-Time per message: median 15 ms, 95th percentile 37 ms (laptop, fake TMS).
+Time per message: median 8 ms, 95th percentile 17 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |

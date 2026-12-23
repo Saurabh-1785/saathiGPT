@@ -1,5 +1,5 @@
-// npm run eval: plays the 60 cases in eval/cases.jsonl, and the 300 pack samples when PACK_DIR is
-// set, through the real engine with a fake TMS, then checks the fake TMS (section 15.6).
+// npm run eval: plays the 60 cases in eval/cases.jsonl, the 40 unseen chats in eval/holdout.jsonl,
+// and the 300 pack samples when PACK_DIR is set, through the real engine with a fake TMS, then checks the fake TMS (section 15.6).
 // docs/eval-report.md is public: it holds only case ids and results. Transcripts of failures are
 // printed to the console only, because the pack samples hold names and addresses.
 import { execSync } from 'node:child_process';
@@ -21,17 +21,22 @@ type Expected = {
 
 type Case = { id: string; language: string; reason: string; city: string; brand?: string; now: string; turns: string[]; expected: Expected };
 
+type Set = 'new' | 'holdout' | 'pack';
+
 type Result = {
-  id: string; set: 'new' | 'pack'; language: string; reason: string; ok: boolean; problems: string[]; harmful: string[];
+  id: string; set: Set; language: string; reason: string; ok: boolean; problems: string[]; harmful: string[];
   transcript: string[]; times: number[]; readers: string[];
 };
 
 const RTO_TEXT: Record<string, string> = { not_ordered: 'Customer says not ordered', does_not_want: 'Customer does not want it' };
 const MONEY_TEXTS = LANGS.flatMap((l) => [render('reply.money', l), render('reply.money_short', l)]);
 const PACK_NOW = '2026-12-23T10:00:00+05:30';
+// Kept here because each run rewrites the report.
+const FIRST_HOLDOUT = 'First score, before any word list was changed: 20 of 40 (50.0%) with LLM_MODEL=off, 1 harmful error (XE14), on 23 December 2026, in the commit that added the holdout.';
 
-function loadCases(): Case[] {
-  return readFileSync('eval/cases.jsonl', 'utf8').split('\n').filter(Boolean).map((line) => {
+function loadCases(file: string): Case[] {
+  if (!existsSync(file)) return [];
+  return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => {
     const c = JSON.parse(line);
     return { id: c.id, language: c.language, reason: c.reason, city: c.city, now: c.now, turns: c.customer_turns, expected: c.expected_tms ?? {} };
   });
@@ -99,7 +104,7 @@ function compare(e: Expected, s: FakeShipment): { problems: string[]; harmful: s
   return { problems, harmful };
 }
 
-async function play(c: Case, set: 'new' | 'pack'): Promise<Result> {
+async function play(c: Case, set: Set): Promise<Result> {
   const w = await makeWorld({ now: c.now });
   try {
     const language = c.language === 'hinglish' ? null : (c.language as 'en' | 'hi' | 'ta');
@@ -174,19 +179,23 @@ function section(title: string, results: Result[], note?: string): string[] {
 async function main(): Promise<void> {
   const model = process.env.LLM_MODEL ?? 'off';
   if (model !== 'off') process.stdout.write(`LLM_MODEL=${model}: the Sarvam client is not built yet (task 9), so this run uses no LLM.\n`);
-  const cases = loadCases();
+  const cases = loadCases('eval/cases.jsonl');
+  const holdout = loadCases('eval/holdout.jsonl');
   const pack = process.env.PACK_DIR ? loadPack(process.env.PACK_DIR) : [];
 
   const results: Result[] = [];
   for (const c of cases) results.push(await play(c, 'new'));
+  for (const c of holdout) results.push(await play(c, 'holdout'));
   for (const c of pack) results.push(await play(c, 'pack'));
 
   for (const r of results.filter((x) => !x.ok)) {
     process.stdout.write(`\n=== ${r.id} (${r.set}, ${r.language}, ${r.reason}) ${[...r.problems, ...r.harmful].join('; ')}\n${r.transcript.map((l) => `  ${l}`).join('\n')}\n`);
   }
   const fresh = results.filter((r) => r.set === 'new');
+  const unseen = results.filter((r) => r.set === 'holdout');
   const packed = results.filter((r) => r.set === 'pack');
   process.stdout.write(`\nNew cases: ${fresh.filter((r) => r.ok).length} of ${fresh.length} right.`);
+  if (unseen.length) process.stdout.write(` Holdout: ${unseen.filter((r) => r.ok).length} of ${unseen.length} right.`);
   if (packed.length) process.stdout.write(` Pack: ${packed.filter((r) => r.ok).length} of ${packed.length} right.`);
   process.stdout.write(` Harmful errors: ${results.flatMap((r) => r.harmful).length}.\n`);
 
@@ -199,6 +208,7 @@ async function main(): Promise<void> {
     `Model: ${model === 'off' ? 'none (LLM_MODEL=off, local reader only)' : model}. Prompt version: none. Run on ${istDate(now())} (IST), commit ${commit}.`,
     'Each case is played through the real engine and write service, with PGlite and a fake TMS, then the fake TMS state is checked.', '',
     ...section('The 60 new cases', fresh),
+    ...section('The 40 holdout chats', unseen, `Written after the reader was finished, and never used to tune it. ${FIRST_HOLDOUT}`),
     ...section('The 300 pack samples', packed, 'The pack holds only 130 different scripts, so this number says little about new wording.'),
     'Cost is not shown yet: there is no LLM in this run.', '',
   ];

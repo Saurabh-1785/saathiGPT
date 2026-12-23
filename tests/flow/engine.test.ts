@@ -346,6 +346,12 @@ describe('a plain yes outside confirming (section 8.1)', () => {
     expect((await c.conv()).state).toBe('confirming');
   });
 
+  it('to the opening of a COD chat whose brand has prepaid off: ask.day_slot, never confirm.prepaid', async () => {
+    const c = await w.chat({ reason: 'COD_NOT_READY', city: 'Pune', language: 'en', brand: 'NoPrepaid' }, 5000, ['reattempt', 'address', 'rto']);
+    expect(c.opening[0]).not.toMatch(/online/i);
+    expect(await c.say('yes')).toEqual([render('ask.day_slot', 'en')]);
+  });
+
   it('in collecting, the second time with only the slot missing: offer the known day with morning', async () => {
     const c = await w.chat({ city: 'Pune', language: 'en' });
     await c.say('tomorrow');

@@ -12,7 +12,7 @@ import { openingLanguages, replyLanguage } from './language.ts';
 import { actionLine, bookingBody, fillWithDefaults, mergeRead, newDateOffer, nextStep, type Step, type StepContext } from './proposals.ts';
 import { sendBot, type Outgoing } from './send.ts';
 import { assertMove, type State } from './states.ts';
-import { ADDRESS_PROBLEM, DONE_WORD, formatDay, type Lang, render, slotName, type TemplateKey, type Tone } from './templates.ts';
+import { ADDRESS_PROBLEM, DONE_WORD, formatDay, type Lang, render, renderOpening, slotName, type TemplateKey, type Tone } from './templates.ts';
 
 export type EngineDeps = {
   db: Db;
@@ -413,7 +413,7 @@ export function createEngine(deps: EngineDeps) {
   // Section 8.1: what a plain "yes" means outside a confirmation.
   async function plainYesOutsideConfirming(t: Turn): Promise<void> {
     if (t.c.state === 'opening_sent' || t.c.state === 'reminded' || t.c.state === 'closed') {
-      if (t.c.reason_code === 'COD_NOT_READY') {
+      if (t.c.reason_code === 'COD_NOT_READY' && t.c.allowed_actions.includes('prepaid')) {
         t.c.draft = { goals: ['prepaid'] };
         return apply(t, (await nextStep(t.c.draft, t.step))!);
       }
@@ -532,9 +532,7 @@ export function createEngine(deps: EngineDeps) {
           name: firstName(s.customer_name), brand: s.brand_name, item: s.item_name ?? s.brand_name, cod: String(s.cod_amount ?? ''),
           address_problem: ADDRESS_PROBLEM[addressProblem(s.courier_remark)][lang],
         };
-        const full = render(key, lang, vars, tone);
-        // An unknown reason: open.not_reachable without its second sentence (section 6.3).
-        return s.reason_code === 'OTHER' ? sentences(full).filter((_x, n) => n !== 1).join(' ') : full;
+        return renderOpening(key, lang, vars, { tone, prepaid: s.allowed_actions.includes('prepaid'), unknownReason: s.reason_code === 'OTHER' });
       })
       .join('\n\n');
 

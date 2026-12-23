@@ -10,7 +10,7 @@ const MSG_TA = '(?:செய்தி|மெசேஜ்|மெசேச|கு�
 const STOP_WHOLE = /^(?:(?:please|pls|plz|kindly|ok|hey|sir|bhai|just) )*(?:stop|stop it|stop all|stop this|stop karo|stop kar do|stop kijiye|unsubscribe|unsubscribe me|opt ?out|remove me|band karo|band kar do|band kijiye|बंद करो|बंद कर दो|बंद कीजिए|रोको|स्टॉप|ரோகோ|நிறுத்து|நிறுத்துங்கள்|ஸ்டாப்)(?: (?:please|pls|plz|now|bhai|yaar|ji|sir|thanks|thank you))*$/u;
 
 // "mat bhejo" or "stop sending it": the messages or the parcel?
-const STOP_UNCLEAR = /^(?:please )?(?:mat bhejo|mat bhejna|nahi bhejo|mat bhejiye|don'?t send|do not send|stop sending|मत भेजो|मत भेजिए|अब मत भेजो|அனுப்ப வேண்டாம்|அனுப்பாதீர்கள்)(?: (?:it|me|this|these|anymore|please))*$/u;
+const STOP_UNCLEAR = /^(?:please )?(?:mat bhejo|mat bhejna|nahi bhejo|mat bhejiye|don'?t send|do not send|stop sending|मत भेजो|मत भेजिए|अब मत भेजो|அனுப்ப வேண்டாம்|அனுப்பாதீர்கள்|leave me alone)(?: (?:it|me|this|these|anymore|please))*$/u;
 
 // Clear requests to stop messages. Nothing else in the message can cancel these.
 const CLEAR = [
@@ -26,6 +26,14 @@ const CLEAR = [
   new RegExp(`${MSG_HI}.{0,14}(?:मत|बंद).{0,12}(?:भेज|कर|कीजिए)`, 'u'),
   new RegExp(`(?:रोको|बंद करो|बंद कीजिए|बंद कर दो|मत भेजो).{0,12}${MSG_HI}`, 'u'),
   new RegExp(`${MSG_TA}.{0,14}(?:அனுப்பாதீர்|அனுப்பாதே|அனுப்ப வேண்டாம்|நிறுத்த)`, 'u'),
+  // "take me off your list", "remove my number", but not "remove my number and use this one"
+  /\b(?:remove me from (?:your|this|the)|(?:remove|delete) my (?:(?:phone|mobile|whatsapp) )?number|take (?:me|my (?:(?:phone|mobile|whatsapp) )?number) off)\b(?!.{0,15}\b(?:use|add|update|put|call|new)\b)/,
+  /\b(?:mera|hamara) (?:(?:phone|mobile|whatsapp) )?(?:number|no)\b.{0,20}\b(?:hata\w*|delete|remove|nikal\w*)\b(?!.{0,15}\b(?:naya|doosra|dusra|new|dalo|daalo)\b)/,
+  /\bcontact (?:mat kar\w*|mat kijiye|na (?:karo|karein|kijiye))\b/,
+  /(?:मेरा|हमारा) (?:मोबाइल )?(?:नंबर|नम्बर).{0,20}(?:हटा|डिलीट|निकाल)(?!.{0,15}(?:नया|दूसरा))/u,
+  /संपर्क (?:मत कर|मत कीजिए|न (?:करें|करो|कीजिए))/u,
+  /(?:என்|எனது) (?:நம்பரை|எண்ணை).{0,15}நீக்க/u,
+  /தொடர்பு ?கொள்(?:ள வேண்டாம்|ளாதீர்)/u,
 ];
 
 // Usually a request to stop, unless it says the message never arrived.

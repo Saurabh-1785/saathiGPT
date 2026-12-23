@@ -34,3 +34,31 @@ describe('none', () => {
     'delivery stop karo',
   ])('%j', (m) => expect(checkStop(m)).toBe('none'));
 });
+
+describe('new wordings (reference updated 23 December)', () => {
+  it.each([
+    'remove me from your list',
+    'please remove my number',
+    'delete my mobile number',
+    'take me off your list',
+    'take my number off',
+    'mera number hata do',
+    'hamara phone number delete karo',
+    'contact mat karo',
+    'contact na karein',
+    'मेरा नंबर हटा दो',
+    'संपर्क मत करो',
+    'என் நம்பரை நீக்குங்கள்',
+    'தொடர்பு கொள்ள வேண்டாம்',
+  ])('%j is opt_out', (m) => expect(checkStop(m)).toBe('opt_out'));
+
+  it('"leave me alone": the messages or the parcel?', () => expect(checkStop('leave me alone')).toBe('ask'));
+
+  it.each([
+    'my number is wrong, remove it',
+    'remove my number and use 98xxx',
+    'courier ne contact nahi kiya',
+    'mera number hata ke naya dalo',
+    'मेरा नंबर हटा कर नया डालो',
+  ])('%j stays none', (m) => expect(checkStop(m)).toBe('none'));
+});

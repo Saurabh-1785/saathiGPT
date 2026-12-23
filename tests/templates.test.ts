@@ -1,7 +1,7 @@
 // Section 6 and 8.6: all keys in all languages, the same variables, and no money promises.
 import { describe, expect, it } from 'vitest';
 import { hasMoneyWord } from '../src/rules/outgoing.ts';
-import { ADDRESS_PROBLEM, formatDay, LANGS, MULTI_LINE, PARTS, placeholders, render, slotName, TEXT, type TemplateKey } from '../src/chat/templates.ts';
+import { ADDRESS_PROBLEM, formatDay, LANGS, MULTI_LINE, PARTS, placeholders, render, renderOpening, slotName, TEXT, type TemplateKey } from '../src/chat/templates.ts';
 
 const keys = Object.keys(TEXT) as TemplateKey[];
 const MONEY_ALLOWED = new Set(['reply.money', 'reply.money_short']);
@@ -109,4 +109,27 @@ describe('{day} and {slot}', () => {
   it.each([
     ['en', 'morning'], ['hinglish', 'subah'], ['hi', 'सुबह'], ['ta', 'காலை'],
   ] as const)('%s morning is %s', (lang, want) => expect(slotName('morning', lang)).toBe(want));
+});
+
+describe('openings', () => {
+  const vars = { name: 'Kavya', brand: 'boAt', item: 'Earbuds', cod: '499', address_problem: 'x' };
+  const ONLINE = /online|ऑनलाइन|ஆன்லைன/iu;
+
+  it.each(LANGS)('open.cod with prepaid off drops the online payment sentence and still asks for a day (%s)', (lang) => {
+    const off = renderOpening('open.cod', lang, vars, { prepaid: false });
+    expect(off).not.toMatch(ONLINE);
+    expect(off).toContain(render('ask.day_slot', lang).split(/(?<=[.।?])\s+/u).slice(1).join(' '));
+    expect(off).toContain('₹499');
+    expect(off).toMatch(/STOP/);
+  });
+
+  it.each(LANGS)('open.cod with prepaid on is the full text (%s)', (lang) => {
+    expect(renderOpening('open.cod', lang, vars, { prepaid: true })).toBe(render('open.cod', lang, vars));
+  });
+
+  it('an unknown reason drops the second sentence of open.not_reachable', () => {
+    const text = renderOpening('open.not_reachable', 'en', vars, { prepaid: true, unknownReason: true });
+    expect(text).not.toContain('could not reach you');
+    expect(text).toContain('Which day suits you');
+  });
 });

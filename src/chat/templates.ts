@@ -46,6 +46,27 @@ export function render(key: TemplateKey, lang: Lang, vars: Vars = {}, tone: Tone
   return fill(dropEmptyLandmark(greet(TEXT[key][lang], lang, tone), vars), vars).replace(/ *\n */g, '\n');
 }
 
+const sentencesOf = (text: string) => text.split(/(?<=[.।?])\s+/u);
+const ONLINE = /online|ऑनलाइन|ஆன்லைன/iu;
+
+// The first message. With prepaid off (section 8.11), open.cod drops the online payment sentence;
+// that sentence also asked for the day, so the question of ask.day_slot takes its place. An unknown
+// reason uses open.not_reachable without its second sentence (section 6.3).
+export function renderOpening(
+  key: TemplateKey,
+  lang: Lang,
+  vars: Vars,
+  opts: { prepaid: boolean; unknownReason?: boolean; tone?: Tone },
+): string {
+  const parts = sentencesOf(render(key, lang, vars, opts.tone));
+  if (key === 'open.not_reachable' && opts.unknownReason) return parts.filter((_s, i) => i !== 1).join(' ');
+  if (key === 'open.cod' && !opts.prepaid) {
+    const question = sentencesOf(render('ask.day_slot', lang)).slice(1).join(' ');
+    return parts.map((s) => (ONLINE.test(s) ? question : s)).join(' ');
+  }
+  return parts.join(' ');
+}
+
 export function renderLine(line: keyof typeof MULTI_LINE, lang: Lang, vars: Vars): string {
   return fill(dropEmptyLandmark(MULTI_LINE[line][lang], vars), vars);
 }

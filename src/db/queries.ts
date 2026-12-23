@@ -472,10 +472,10 @@ export async function shipmentForStart(db: Db, shipmentId: string, ndrId: string
   const [row] = await db<{
     tenant_id: string; customer_name: string; phone_hash: string | null; city: string; item_name: string | null;
     cod_amount: number | null; preferred_language: 'en' | 'hi' | 'ta' | null; reason_code: string; courier_remark: string | null;
-    brand_name: string; tone: 'friendly' | 'formal'; languages: string[]; remind_after_min: number;
+    brand_name: string; tone: 'friendly' | 'formal'; languages: string[]; allowed_actions: string[]; remind_after_min: number;
   }>`
     select s.tenant_id, s.customer_name, s.phone_hash, s.city, s.item_name, s.cod_amount, s.preferred_language,
-      n.reason_code, n.courier_remark, b.name as brand_name, b.tone, b.languages, b.remind_after_min
+      n.reason_code, n.courier_remark, b.name as brand_name, b.tone, b.languages, b.allowed_actions, b.remind_after_min
     from shipments s join ndrs n on n.id = ${ndrId} join brands b on b.key = s.brand_key
     where s.id = ${shipmentId}`;
   return row;
