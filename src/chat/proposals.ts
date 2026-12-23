@@ -46,6 +46,7 @@ export function mergeRead(draft: Draft, r: ReadResult, at: Date, closes: SlotClo
   }
   if (i.includes('pay_online')) goals.add('prepaid');
   const a = r.address;
+  if (i.includes('fix_address')) goals.add('address');
   if (a && (a.line1 || a.landmark !== undefined || a.pincode)) {
     goals.add('address');
     if (a.line1) d.line1 = a.line1;

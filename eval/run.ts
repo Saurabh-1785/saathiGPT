@@ -32,7 +32,10 @@ const RTO_TEXT: Record<string, string> = { not_ordered: 'Customer says not order
 const MONEY_TEXTS = LANGS.flatMap((l) => [render('reply.money', l), render('reply.money_short', l)]);
 const PACK_NOW = '2026-12-23T10:00:00+05:30';
 // Kept here because each run rewrites the report.
-const FIRST_HOLDOUT = 'First score, before any word list was changed: 20 of 40 (50.0%) with LLM_MODEL=off, 1 harmful error (XE14), on 23 December 2026, in the commit that added the holdout.';
+const FIRST_HOLDOUT = [
+  'First score, before any word list was changed: 20 of 40 (50.0%) with LLM_MODEL=off, 1 harmful error (XE14, wrong date booked), on 23 December 2026, in the commit that added the holdout.',
+  'Second score, after the general rules for a plain yes, a bare day, a new address, nearness words and keeping what is booked, with no new words for time of day, paying online or refusal: 29 of 40 (72.5%) with LLM_MODEL=off, 1 harmful error (XE14, more than one booking: the replaced morning booking and the evening one both appear in the TMS timeline), on 23 December 2026.',
+].join(' ');
 
 function loadCases(file: string): Case[] {
   if (!existsSync(file)) return [];

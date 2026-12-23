@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { readLocal } from '../../src/read/local.ts';
 
-const read = (t: string, pendingField?: string) => readLocal(t, { pendingField });
+const read = (t: string, pendingField?: string) => readLocal(t, { pendingField, addressChat: pendingField !== undefined });
 const day = (t: string) => read(t).day;
 
 describe('day words', () => {
@@ -191,5 +191,67 @@ describe('waiting for an address part (pending_field)', () => {
 
   it('keeps the alternative phone for the courier note', () => {
     expect(read('call 9876543210 when you come').altPhone).toBe('9876543210');
+  });
+});
+
+describe('8.1 what counts as a plain yes', () => {
+  it.each([
+    'yes', 'yep', 'yeah', 'ok', 'okay', 'sure', 'right', 'correct', 'confirm', 'done', 'haan', 'han', 'ji', 'sahi', 'theek', 'bilkul',
+    'हाँ', 'जी', 'सही', 'ठीक', 'बिल्कुल', 'ஆம்', 'ஆமா', 'ஆமாம்', 'சரி', 'சரிங்க', 'aama', 'seri',
+    'yes please', 'ok go ahead', 'sure, do it', "that's correct", 'it is right', 'haan ji kar do', 'theek hai bhai', 'जी हाँ, कर दो',
+    'சரி பண்ணுங்க', 'Yes, correct', 'ok thanks',
+  ])('%j is a plain yes', (t) => expect(read(t).intents).toEqual(['confirm_yes']));
+
+  it.each(['yes but evening', 'ok cancel it', 'haan?', 'sahi nahi hai', 'theek nahi', 'thanks', 'please', 'yes tomorrow', 'ok fine'])(
+    '%j is not a plain yes',
+    (t) => expect(read(t).intents).not.toEqual(['confirm_yes']),
+  );
+});
+
+describe('8.2 a bare day', () => {
+  it.each(['today', 'aaj', 'Today please', 'आज', 'இன்று'])('%j alone is a delivery day', (t) => {
+    expect(read(t)).toMatchObject({ intents: ['reschedule'], day: { type: 'offset', offsetDays: 0 } });
+  });
+
+  it('is not a delivery day inside a longer message with no delivery word', () => {
+    expect(read('cricket score today?').intents).not.toContain('reschedule');
+    expect(read('what happened today').intents).not.toContain('reschedule');
+  });
+});
+
+describe('7.3 address found is not change the address', () => {
+  const look = (t: string, addressChat = false) => readLocal(t, { addressChat });
+
+  it.each([
+    'my son was at the door, bring it tomorrow after 4',
+    'main office mein tha, kal lunch ke baad bhijwa dijiye',
+    'I was at the market, come tomorrow evening',
+  ])('%j is a delivery request, not a new address', (t) => {
+    const r = look(t);
+    expect(r.address).toBeUndefined();
+    expect(r.intents).not.toContain('fix_address');
+    expect(r.intents).toContain('reschedule');
+  });
+
+  it.each([
+    ['a pincode-like number', 'deliver to 560038 instead'],
+    ['a pincode word', 'my pincode is wrong'],
+    ['an address word', 'mera pata badal gaya hai, Flat 3'],
+    ['a house word with a unit number', 'Flat 302, Shanti Apartments'],
+    ['a house word with a unit number, Hindi', 'मकान 22, अशोक मार्ग'],
+  ])('becomes a new address with %s', (_why, t) => {
+    expect(look(t).intents).toContain('fix_address');
+  });
+
+  it('becomes a new address in an ADDRESS_ISSUE chat, or when an address part is awaited', () => {
+    expect(look('Lajpat, second lane', true).address).toMatchObject({ line1: 'Lajpat, second lane' });
+    expect(readLocal('near the big temple', { pendingField: 'landmark' }).address).toEqual({ landmark: 'the big temple' });
+  });
+});
+
+describe('7.4 a plain yes, a greeting or thanks is never an address part', () => {
+  it.each(['sahi', 'yes', 'hello', 'thanks', 'सही', 'ஆம்'])('%j while waiting for the landmark', (t) => {
+    const r = read(t, 'landmark');
+    expect(r.address).toBeUndefined();
   });
 });

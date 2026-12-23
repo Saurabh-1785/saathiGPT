@@ -6,7 +6,16 @@ import { normalize, word } from './words.ts';
 export type ParsedAddress = { line1?: string; landmark?: string; pincode?: string; badPincode?: string };
 
 const HOUSE = /\b(?:flat|plot|house|h\.? ?no|door|shop|room|block|tower|wing|floor|gali|lane|street|road|rd|nagar|colony|sector|society|apartments?|apts?|vihar|enclave|layout|cross|main road|marg|chowk|mohalla|puram|salai|theru|bagh|extension|phase|building|bldg|makaan|makan)\b|फ्लैट|मकान|गली|नगर|कॉलोनी|सेक्टर|सड़क|मोहल्ला|रोड|मार्ग|ப்ளாட்|வீடு|வீட்டு எண்|தெரு|நகர்|சாலை|கதவு எண்/iu;
-const NEAR = /\b(?:near|opposite|opp|behind|beside|next to|landmark|ke paas|ke pass|ke samne|ke saamne|ke peeche|ke bagal)\b|के पास|के सामने|के पीछे|அருகில்|பக்கத்தில்|எதிரில்/iu;
+// Nearness words, shared by the detector and the parser (section 7.4): the landmark comes after
+// the first list ("near SBI ATM") and before the second ("SBI ATM ke paas").
+const NEAR_AFTER = ['near', 'landmark', 'opposite', 'opp', 'behind', 'beside', 'next to'];
+const NEAR_BEFORE = [
+  'ke paas', 'ke pass', 'ke samne', 'ke saamne', 'ke peeche', 'ke bagal mein', 'ke bagal me', 'ke bagal',
+  'के पास', 'के सामने', 'के पीछे', 'के बगल में', 'के बगल', 'அருகில்', 'பக்கத்தில்', 'எதிரில்',
+];
+const NEAR = new RegExp(`\\b(?:${NEAR_AFTER.join('|')})\\b|(?:${NEAR_BEFORE.join('|')})`, 'iu');
+const LANDMARK_AFTER = new RegExp(`(?:^|[,\\s])(?:${NEAR_AFTER.join('|')})\\s*:?\\s*([^,.]+)`, 'i');
+const LANDMARK_BEFORE = new RegExp(`(?:^|,)\\s*([^,]+?)\\s*(?:${NEAR_BEFORE.join('|')})`, 'iu');
 const PIN_WORD = /pin ?code|\bpin\b|पिनकोड|पिन कोड|பின்கோடு|பின் கோடு/iu;
 const UNIT = /\b[a-z]{1,2}-?\d{1,4}\b|\b\d{1,4}[/-]\d{1,4}\b|\b\d{1,4},\s*[a-z]|#\s?\d+/i;
 const CITY = /\b(?:mumbai|delhi|bengaluru|bangalore|jaipur|pune|coimbatore|lucknow|hyderabad|chennai|patna|kolkata|gurgaon|gurugram|noida)\b|मुंबई|दिल्ली|बेंगलुरु|जयपुर|पुणे|लखनऊ|हैदराबाद|चेन्नई|पटना|कोलकाता|गुड़गांव|नोएडा|மும்பை|டெல்லி|பெங்களூரு|சென்னை|கோயம்புத்தூர்|ஹைதராபாத்/iu;
@@ -44,6 +53,20 @@ export function detectAddress(text: string): boolean {
   return [HOUSE, NEAR, PIN_WORD, UNIT, CITY, PLACE, SEND_ELSEWHERE].some((r) => r.test(s)) || pincodeLike(s).length > 0;
 }
 
+const ADDRESS_WORD = /\b(?:address|pata)\b|पता|முகவரி/iu;
+const HOUR_WORDS = /\b(?:after|before|at|by|till|from)\s+\d{1,2}\b|\d{1,2}\s*(?:am|pm|baje|bje|o'?clock)\b|\d{1,2}\s*(?:बजे|மணி\S*)/giu;
+
+// Section 7.3: an address found only blocks the LLM. It is a new address only with a pincode-like
+// number, a pincode word, an address word, or a house or area word with a number. Day and time
+// words are taken out first, so "after 4" does not count. (An ADDRESS_ISSUE chat, or an awaited
+// address part, is decided by the caller.)
+export function isNewAddress(text: string): boolean {
+  const s = normalize(text);
+  if (pincodeLike(s).length || PIN_WORD.test(s) || ADDRESS_WORD.test(s)) return true;
+  const rest = stripWhen(s).replace(HOUR_WORDS, ' ');
+  return HOUSE.test(rest) && (UNIT.test(rest) || /\d/.test(rest));
+}
+
 function stripWhen(s: string): string {
   return s.replace(WITH_VERB, '$1').replace(SEND_VERB, '').replace(WHEN, '$1').replace(/\s+/g, ' ').trim();
 }
@@ -72,8 +95,8 @@ export function parseAddress(text: string): ParsedAddress {
 
   // Step 4: the landmark.
   let landmark: string | undefined;
-  const after = s.match(/(?:^|[,\s])(?:near|landmark|opposite|opp|behind|beside|next to)\s*:?\s*([^,.]+)/i);
-  const before = after ? null : s.match(/(?:^|,)\s*([^,]+?)\s*(?:ke paas|ke pass|ke samne|ke saamne|ke peeche|के पास|के सामने|के पीछे|அருகில்|பக்கத்தில்|எதிரில்)/iu);
+  const after = s.match(LANDMARK_AFTER);
+  const before = after ? null : s.match(LANDMARK_BEFORE);
   const found = after ?? before;
   if (found) {
     landmark = found[1]!.trim();

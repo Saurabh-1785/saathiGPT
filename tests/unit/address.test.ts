@@ -105,3 +105,29 @@ describe('7.4 parser', () => {
     expect(parseAddress('pin is 56003')).toEqual({ badPincode: '56003' });
   });
 });
+
+describe('7.4 the parser knows every nearness word the detector knows', () => {
+  it.each([
+    ['near SBI ATM, Flat 2, 400001', 'SBI ATM'],
+    ['opposite City Hospital, Flat 2, 400001', 'City Hospital'],
+    ['opp City Hospital, Flat 2, 400001', 'City Hospital'],
+    ['behind Shell petrol pump, House 2, 560034', 'Shell petrol pump'],
+    ['beside the post office, House 2, 560034', 'the post office'],
+    ['next to Big Bazaar, House 2, 560034', 'Big Bazaar'],
+    ['landmark Hanuman temple, House 2, 560034', 'Hanuman temple'],
+    ['House 2, temple ke paas, 560034', 'temple'],
+    ['House 2, temple ke samne, 560034', 'temple'],
+    ['House 2, temple ke peeche, 560034', 'temple'],
+    ['House 2, temple ke bagal mein, 560034', 'temple'],
+    ['घर संख्या 9, बोरिंग रोड, डाकघर के बगल में, 800016', 'डाकघर'],
+    ['मकान 2, मंदिर के पीछे, 800016', 'मंदिर'],
+    ['மகான் 2, கோவில் பக்கத்தில், 600001', 'கோவில்'],
+    ['வீடு 2, கோவில் எதிரில், 600001', 'கோவில்'],
+  ])('%j has landmark %j', (t, landmark) => expect(parseAddress(t).landmark).toBe(landmark));
+
+  it('detects every nearness word it can parse', () => {
+    for (const t of ['beside the post office', 'next to Big Bazaar', 'temple ke bagal mein', 'डाकघर के बगल में', 'கோவில் பக்கத்தில்']) {
+      expect(detectAddress(t), t).toBe(true);
+    }
+  });
+});

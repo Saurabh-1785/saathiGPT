@@ -226,6 +226,62 @@ describe('confirming', () => {
   });
 });
 
+describe('8.8 keep what is already booked', () => {
+  it('a slot only keeps the booked day', async () => {
+    const c = await w.chat({ city: 'Pune', language: 'en' });
+    await c.say('tomorrow morning');
+    await c.say('yes');
+    expect(await c.say('actually make it evening')).toEqual(['Shall I book delivery for tomorrow, Thu 24 Dec, evening? Reply YES to confirm.']);
+    await c.say('yes');
+    expect(c.tms().next_attempt).toEqual({ date: '2026-12-24', slot: 'evening' });
+  });
+
+  it('a day only keeps the booked slot', async () => {
+    const c = await w.chat({ city: 'Pune', language: 'en' });
+    await c.say('tomorrow evening');
+    await c.say('yes');
+    expect(await c.say('Friday instead')).toEqual(['Shall I book delivery for day after tomorrow, Fri 25 Dec, evening? Reply YES to confirm.']);
+    await c.say('yes');
+    expect(c.tms().next_attempt).toEqual({ date: '2026-12-25', slot: 'evening' });
+  });
+
+  it('a pincode only keeps the house number and landmark', async () => {
+    const c = await w.chat({ reason: 'ADDRESS_ISSUE', city: 'Bengaluru', language: 'en' });
+    await c.say('Flat 9B, Rose Villa Apartments, opp City Hospital, 560034');
+    await c.say('yes');
+    expect(await c.say('sorry, the pincode is 560038')).toEqual([
+      'Please check: Flat 9B, Rose Villa Apartments, near City Hospital, Bengaluru 560038. Is this correct? Reply YES to update it.',
+    ]);
+    await c.say('yes');
+    expect(c.tms().address).toMatchObject({ line1: 'Flat 9B, Rose Villa Apartments', landmark: 'City Hospital', pincode: '560038' });
+  });
+
+  it('does not carry a booking over an RTO', async () => {
+    const c = await w.chat({ reason: 'CUSTOMER_REFUSED', city: 'Pune', language: 'en' });
+    await c.say("I don't want it, return it");
+    await c.say('yes');
+    expect(await c.say('evening')).toEqual([render('ask.day', 'en', { slot: 'evening' })]);
+  });
+});
+
+describe('7.3 and 7.4 in a chat', () => {
+  it('"at the door" with a time is a booking, and the LLM still never sees it', async () => {
+    const c = await w.chat({ reason: 'CUSTOMER_REFUSED', city: 'Pune', language: 'en' });
+    expect(await c.say('That was not me, my son was at the door. Tomorrow after 4')).toEqual([
+      'Shall I book delivery for tomorrow, Thu 24 Dec, evening? Reply YES to confirm.',
+    ]);
+    const [m] = await w.db<{ has_address: boolean }>`select has_address from messages where sender = 'customer'`;
+    expect(m!.has_address).toBe(true);
+  });
+
+  it('a plain yes while waiting for the landmark asks for it again', async () => {
+    const c = await w.chat({ reason: 'ADDRESS_ISSUE', city: 'Patna', language: 'hi' });
+    const [ask] = await c.say('मकान 9, बोरिंग रोड, 800016');
+    expect(await c.say('सही')).toEqual([ask]);
+    expect((await c.conv()).pending_field).toBe('landmark');
+  });
+});
+
 describe('the rest of section 5.2', () => {
   it('row 26: offering_slot, then thanks: resolved', async () => {
     const c = await w.chat({ reason: 'COD_NOT_READY', city: 'Pune', language: 'en' });

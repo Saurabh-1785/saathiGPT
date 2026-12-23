@@ -5,6 +5,7 @@ import { istDate, now } from '../clock.ts';
 import type { Db } from '../db/client.ts';
 import * as q from '../db/queries.ts';
 import { readMessage, type LlmReader, type ReadResult } from '../read/reader.ts';
+import { THANKS } from '../read/words.ts';
 import type { SlotCloses, Slot } from '../rules/dates.ts';
 import type { TmsClient, TmsTenant } from '../tms/client.ts';
 import type { RunResult, WriteService } from '../write/service.ts';
@@ -38,7 +39,6 @@ type Turn = {
 };
 
 const REQUEST = new Set(['reschedule', 'pay_online', 'refuse', 'fix_address', 'wants_delivery']);
-const THANKS = /^(?:thanks?|thank you|thx|ty|dhanyavaad|dhanyawad|shukriya|धन्यवाद|शुक्रिया|நன்றி|ok thanks|okay thanks)[ .!।]*$/iu;
 const MESSAGES_WORD = /\b(?:messages?|msgs?|sms|texts?)\b|मैसेज|संदेश|செய்தி|மெசேஜ்/iu;
 const PARCEL_WORD = /\b(?:parcel|order|delivery|package)\b|पार्सल|ऑर्डर|பார்சல்|ஆர்டர்/iu;
 const OUTCOME: Record<string, string> = { reattempt: 'reattempt', address: 'address_updated', prepaid: 'prepaid', rto: 'rto' };
@@ -242,8 +242,24 @@ export function createEngine(deps: EngineDeps) {
 
   // ---------- one customer message ----------
 
+  // Section 8.8: a change after a booking starts from what the TMS holds now; only the part the
+  // customer names changes. Not after an RTO.
+  function fromBooking(t: Turn): q.Draft {
+    const c = t.c;
+    if (!['resolved', 'offering_slot'].includes(c.state) || !c.outcome || c.outcome === 'rto') return c.draft;
+    const d: q.Draft = { ...c.draft };
+    if (c.booked_date && c.booked_slot) {
+      d.date ??= c.booked_date;
+      d.slot ??= c.booked_slot as Slot;
+    }
+    d.line1 ??= c.ship_line1;
+    d.landmark ??= c.ship_landmark ?? '';
+    d.pincode ??= c.ship_pincode;
+    return d;
+  }
+
   async function request(t: Turn, r: ReadResult, money: boolean): Promise<boolean> {
-    const merged = mergeRead(t.c.draft, r, now(), deps.closes);
+    const merged = mergeRead(fromBooking(t), r, now(), deps.closes);
     const step = await nextStep(merged.draft, t.step, merged.badPincode);
     if (!step) return false;
     t.c.draft = merged.draft;
@@ -451,7 +467,11 @@ export function createEngine(deps: EngineDeps) {
     return queued(conversationId, async () => {
       const c = await q.chatContext(db, conversationId);
       if (!c) throw new Error('no such conversation');
-      const read = await readMessage(text, { customerNames: [c.customer_name], pendingField: c.pending_field }, deps.llm);
+      const read = await readMessage(
+        text,
+        { customerNames: [c.customer_name], pendingField: c.pending_field, addressChat: c.reason_code === 'ADDRESS_ISSUE' },
+        deps.llm,
+      );
       const msg = await q.insertMessage(db, {
         conversationId, sender: 'customer', body: text, bodyMasked: String(read.masked), hasAddress: read.hasAddress, clientMsgId: opts.clientMsgId ?? null,
       });

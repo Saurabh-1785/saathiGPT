@@ -67,7 +67,29 @@ export const SLOT_WORDS: [('morning' | 'afternoon' | 'evening'), RegExp][] = [
 
 // ---------- yes, no and the other intents ----------
 
-export const YES = /^(?:yes+|yeah|yep|ya|ok(?:ay)?|okk|correct|right|sure|haan?|haa|ji|ji haan|han ji|sahi hai|sahi|theek hai|thik hai|done|confirm(?:ed)?|हाँ|हां|जी|जी हाँ|जी हां|सही है|ठीक है|ஆம்|ஆமாம்|சரி|aam|aama|aamaam|sari|seri|👍)(?:[ ,.!।]*(?:yes|correct|right|sahi hai|theek hai|hai|ji|please|सही है|ठीक है|जी|हाँ|சரி|that'?s right|ok))*[ .!।]*$/iu;
+// ---------- a plain yes (section 8.1) ----------
+
+const YES_WORDS = new Set([
+  'yes', 'yep', 'yup', 'yeah', 'ya', 'yea', 'ok', 'okay', 'okk', 'sure', 'right', 'correct', 'confirm', 'confirmed', 'done',
+  'haan', 'haa', 'han', 'ji', 'jee', 'sahi', 'theek', 'thik', 'bilkul', 'aam', 'aama', 'aamaam', 'seri', 'sari',
+  'हाँ', 'हां', 'जी', 'सही', 'ठीक', 'बिल्कुल', 'बिलकुल', 'ஆம்', 'ஆமா', 'ஆமாம்', 'சரி', 'சரிங்க', '👍',
+]);
+const FILLER_WORDS = new Set(['please', 'pls', 'plz', 'thanks', 'thank', 'hai', 'bhai', 'sir', 'madam', 'है', 'கர்', 'பண்ணுங்க']);
+const FILLER_PHRASES = /\b(?:go ahead|do it|do that|that's|that is|it is|it's|thank you|kar do|kar dijiye|kar dena)\b|कर दो|कर दीजिए/giu;
+
+// Every word is a yes word or a filler, at least one is a yes word, and there is no question mark.
+// One unknown word makes it not plain.
+export function isPlainYes(text: string): boolean {
+  const s = normalize(text).toLowerCase();
+  if (s.includes('?')) return false;
+  const words = s.replace(FILLER_PHRASES, ' ').replace(/[,.!।]+/gu, ' ').split(/\s+/u).filter(Boolean)
+    .map((w) => w.replace(/^(yes|ok|haa)\1*$/u, '$1').replace(/^(ye)s+$/u, 'yes').replace(/^ha+n$/u, 'haan'));
+  return words.length > 0 && words.some((w) => YES_WORDS.has(w)) && words.every((w) => YES_WORDS.has(w) || FILLER_WORDS.has(w));
+}
+
+export const THANKS = /^(?:thanks?|thank you|thx|ty|dhanyavaad|dhanyawad|shukriya|धन्यवाद|शुक्रिया|நன்றி|ok thanks|okay thanks)[ .!।]*$/iu;
+
+// A yes at the start, followed by details ("haan, but shaam ko").
 export const YES_START = /^(?:yes|yeah|ok(?:ay)?|haan?|haa|ji haan|हाँ|हां|जी हाँ|ஆம்|ஆமாம்|aama)(?![\p{L}\p{M}])/iu;
 export const NO = /^(?:no+|nope|nahi+|nahin|na|galat|galat hai|wrong|not correct|नहीं|नही|गलत|गलत है|இல்லை|வேண்டாம்|illai|vendam)[ .!।]*$|^(?:nahi|no|नहीं),? (?:galat|wrong|गलत)(?: hai| है)?[ .!।]*$/iu;
 export const HELP = /^(?:help|helpline|madad|मदद|உதவி)[ .!]*$/iu;

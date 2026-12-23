@@ -400,6 +400,10 @@ export type ChatContext = {
   awb: string;
   customer_name: string;
   phone_hash: string | null;
+  // The address the TMS holds now.
+  ship_line1: string;
+  ship_landmark: string | null;
+  ship_pincode: string;
   city: string;
   item_name: string | null;
   cod_amount: number | null;
@@ -421,7 +425,7 @@ export async function chatContext(db: Db, conversationId: string): Promise<ChatC
     select c.id, c.tenant_id, c.shipment_id, c.ndr_id, c.source, c.state, c.mode, c.reply_language, c.pending_field,
       c.draft, c.outcome, c.close_reason, c.handoff_reason, c.unclear_count::int as unclear_count,
       c.reminder_count::int as reminder_count, c.resolved_at,
-      s.awb, s.customer_name, s.phone_hash, s.city, s.item_name, s.cod_amount, s.booked_date::text as booked_date,
+      s.awb, s.customer_name, s.phone_hash, s.line1 as ship_line1, s.landmark as ship_landmark, s.pincode as ship_pincode, s.city, s.item_name, s.cod_amount, s.booked_date::text as booked_date,
       s.booked_slot, s.preferred_language, n.reason_code, n.courier_remark,
       b.name as brand_name, b.tone, b.allowed_actions, b.languages, b.remind_after_min, b.handoff_after_min
     from conversations c

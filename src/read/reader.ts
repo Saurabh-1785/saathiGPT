@@ -33,7 +33,8 @@ export type ReadResult = {
   confidence: 'high' | 'low';
 };
 
-export type ReadContext = { customerNames: string[]; pendingField?: string | null };
+// addressChat: the NDR's reason is ADDRESS_ISSUE, so any address in a reply is a new address.
+export type ReadContext = { customerNames: string[]; pendingField?: string | null; addressChat?: boolean };
 
 // The LLM client (src/llm/). Null when LLM_MODEL=off, or when it gives no usable answer.
 export type LlmReader = (masked: MaskedText, ctx: ReadContext) => Promise<ReadResult | null>;
@@ -63,7 +64,7 @@ function isBareSlot(text: string): boolean {
 }
 
 function isPlain(text: string): boolean {
-  return W.YES.test(text) || W.NO.test(text) || W.HELP.test(text) || isBareSlot(text);
+  return W.isPlainYes(text) || W.NO.test(text) || W.HELP.test(text) || isBareSlot(text);
 }
 
 export async function readMessage(text: string, ctx: ReadContext, llm: LlmReader | null): Promise<Read> {
@@ -72,7 +73,7 @@ export async function readMessage(text: string, ctx: ReadContext, llm: LlmReader
   const detected = detectAddress(normal);
   const local = (hasAddress: boolean, leak = false): Read => ({
     route: 'local', stop: 'none', hasAddress, possibleAddressLeak: leak, masked,
-    result: readLocal(normal, { pendingField: ctx.pendingField }),
+    result: readLocal(normal, { pendingField: ctx.pendingField, addressChat: ctx.addressChat }),
   });
 
   const stop = checkStop(normal);

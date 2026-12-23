@@ -1,6 +1,6 @@
 // The local reader: word lists for day, slot, yes, no, money, refusal, prepaid and abuse in four
 // languages (section 7.8). It handles every address message, and every message when the LLM is off.
-import { detectAddress, parseAddress, type ParsedAddress } from './address.ts';
+import { detectAddress, isNewAddress, parseAddress, type ParsedAddress } from './address.ts';
 import type { Intent, ReadResult } from './reader.ts';
 import * as W from './words.ts';
 
@@ -134,7 +134,9 @@ function readHours(text: string, slot: Slot | null): { hourFrom?: number; hourTo
 
 // ---------- address parts ----------
 
-function readAddress(text: string, pendingField: string | undefined): ParsedAddress | undefined {
+// Section 7.4: a plain yes, a greeting or thanks is never an address part.
+function readAddress(text: string, pendingField: string | undefined, addressChat: boolean): ParsedAddress | undefined {
+  if (W.isPlainYes(text) || W.GREETING.test(text) || W.THANKS.test(text)) return undefined;
   const parsed = parseAddress(text);
   if (pendingField === 'landmark') {
     if (NONE_LANDMARK.test(text)) return { landmark: '' };
@@ -144,22 +146,36 @@ function readAddress(text: string, pendingField: string | undefined): ParsedAddr
   if (pendingField === 'line1' && !parsed.line1 && !parsed.pincode && !parsed.badPincode) {
     return { ...parsed, line1: text.replace(/[.!।]+$/u, '').trim() };
   }
-  const asked = pendingField === 'address' || pendingField === 'pincode' || pendingField === 'pincode_city';
-  if (!asked && !detectAddress(text)) return undefined;
-  return Object.keys(parsed).length ? parsed : undefined;
+  const asked = addressChat || pendingField === 'address' || pendingField === 'pincode' || pendingField === 'pincode_city';
+  // Section 7.3: found by the detector is not yet a new address.
+  const signal = detectAddress(text) && isNewAddress(text);
+  if (!asked && !signal) return undefined;
+  // With a clear signal ("my pincode is wrong") the goal is a new address even before any part is known.
+  return Object.keys(parsed).length || signal ? parsed : undefined;
 }
 
 // ---------- the reader ----------
 
-export function readLocal(raw: string, ctx: { pendingField?: string | null }): ReadResult {
+// Section 8.2: a message of only day, slot or time words and fillers ("today", "aaj please").
+const WHEN_FILLERS = W.word('please|pls|plz|ko|ke|ka|mein|me|on|at|in|the|by|se|tak|only|bhi|hi|ok|sure|is fine|fine|को|में|தான்');
+function isBareWhen(text: string): boolean {
+  let s = text.toLowerCase();
+  for (const { re } of W.DAY_WORDS) s = s.replace(new RegExp(re.source, 'giu'), ' ');
+  for (const [, re] of W.WEEKDAY_WORDS) s = s.replace(new RegExp(re.source, 'giu'), ' ');
+  for (const [, re] of W.SLOT_WORDS) s = s.replace(new RegExp(re.source, 'giu'), ' ');
+  s = s.replace(new RegExp(WHEN_FILLERS.source, 'giu'), ' ').replace(/\d{1,2}\s*(?:am|pm|baje|बजे)?/giu, ' ');
+  return s.replace(/[\s,.!।?]+/gu, '') === '';
+}
+
+export function readLocal(raw: string, ctx: { pendingField?: string | null; addressChat?: boolean }): ReadResult {
   const text = W.normalize(raw);
   const pending = ctx.pendingField ?? undefined;
   const base = { source: 'local' as const, language: language(text), rtoReason: 'none' as const };
   const plain = (intent: Intent): ReadResult => ({ ...base, intents: [intent], day: { type: 'none' }, slot: 'none', confidence: 'high' });
 
-  const address = readAddress(text, pending);
+  const address = readAddress(text, pending, ctx.addressChat ?? false);
   if (!address) {
-    if (W.YES.test(text)) return plain('confirm_yes');
+    if (W.isPlainYes(text)) return plain('confirm_yes');
     if (W.NO.test(text)) return plain('confirm_no');
     if (W.HELP.test(text)) return plain('want_human');
     if (W.GREETING.test(text)) return plain('greeting');
@@ -190,7 +206,7 @@ export function readLocal(raw: string, ctx: { pendingField?: string | null }): R
   if (W.PAY_ONLINE.test(lower)) intents.push('pay_online');
   const verb = W.DELIVERY_VERB.test(lower);
   const today = day.type === 'offset' && day.offsetDays === 0;
-  const wantsDay = (day.type !== 'none' && !today) || (today && verb) || day.type === 'now';
+  const wantsDay = (day.type !== 'none' && !today) || (today && (verb || isBareWhen(text))) || day.type === 'now';
   if (wantsDay || slot !== 'none' || hours.hourFrom !== undefined || hours.hourTo !== undefined) intents.push('reschedule');
   if (address) intents.push('fix_address');
   if (W.WANT_HUMAN.test(lower)) intents.push('want_human');
@@ -202,7 +218,7 @@ export function readLocal(raw: string, ctx: { pendingField?: string | null }): R
   if (W.WANTS_DELIVERY.test(lower) && !intents.some((i) => i === 'reschedule' || i === 'refuse' || i === 'pay_online')) {
     intents.push('wants_delivery');
   }
-  if (intents.length === 0 || (intents.length === 1 && intents[0] === 'confirm_yes' && !W.YES.test(text))) intents.push('unclear');
+  if (intents.length === 0 || (intents.length === 1 && intents[0] === 'confirm_yes' && !W.isPlainYes(text))) intents.push('unclear');
 
   const phone = PHONE.exec(text);
   return {

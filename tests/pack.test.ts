@@ -20,7 +20,7 @@ async function outcome(s: Sample): Promise<Outcome> {
   let rejected: string | null = null;
 
   for (const turn of s.customer_turns) {
-    const r = await readMessage(turn, { customerNames: [], pendingField }, null);
+    const r = await readMessage(turn, { customerNames: [], pendingField, addressChat: s.reason_code === 'ADDRESS_ISSUE' }, null);
     const i = r.result.intents;
     if (i.includes('opt_out')) return { action: 'opt_out' };
     const a = r.result.address;
