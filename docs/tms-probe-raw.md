@@ -67,7 +67,7 @@ Dates used: valid 2026-12-23, 2026-12-24, 2026-12-25, 2026-12-26; Sunday 2026-12
 
 - **shipment DLVC28D100003** `GET /v1/shipments/DLVC28D100003` → **200** in 61 ms
   - headers: `{"content-type":"application/json"}`
-  - got: `{"awb":"DLVC28D100003","brand":"Sugar Cosmetics","status":"NDR","payment_mode":"COD","cod_amount":999,"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 19 chars]","city":"Delhi","pincode":"110xxx"},"next_attempt":null,"opted_out":false,"timeline":[{"at":"2026-12-22T14:14:24.941Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:27:25.594Z","event":"ADDRESS_UPDATED","detail":"Probe House 3, Test Road, 110xxx"},{"at":"2026-12-23T06:27:25.669Z","event":"ADDRESS_UPDATED","detail":"Probe House 4, Other Road, 110xxx"}]}`
+  - got: `{"awb":"DLVC28D100003","brand":"Sugar Cosmetics","status":"NDR","payment_mode":"COD","cod_amount":999,"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 19 chars]","city":"Delhi","pincode":"110xxx"},"next_attempt":null,"opted_out":false,"timeline":[{"at":"2026-12-22T14:14:24.941Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:27:25.594Z","event":"ADDRESS_UPDATED","detail":"[masked address]"},{"at":"2026-12-23T06:27:25.669Z","event":"ADDRESS_UPDATED","detail":"[masked address]"}]}`
 - **re-attempt, key k1** `POST /v1/shipments/DLVC28D100003/reattempt` key `probe-20261223062908-k1` → **200** in 72 ms
   - sent: `{"date":"2026-12-24","slot":"morning","note":"probe"}`
   - headers: `{"content-type":"application/json"}`
@@ -79,7 +79,7 @@ Dates used: valid 2026-12-23, 2026-12-24, 2026-12-25, 2026-12-26; Sunday 2026-12
   - _status 200 then 200; bodies equal: true_
 - **shipment DLVC28D100003** `GET /v1/shipments/DLVC28D100003` → **200** in 55 ms
   - headers: `{"content-type":"application/json"}`
-  - got: `{"awb":"DLVC28D100003","brand":"Sugar Cosmetics","status":"REATTEMPT_SCHEDULED","payment_mode":"COD","cod_amount":999,"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 19 chars]","city":"Delhi","pincode":"110xxx"},"next_attempt":{"date":"2026-12-24","slot":"morning"},"opted_out":false,"timeline":[{"at":"2026-12-22T14:14:24.941Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:27:25.594Z","event":"ADDRESS_UPDATED","detail":"Probe House 3, Test Road, 110xxx"},{"at":"2026-12-23T06:27:25.669Z","event":"ADDRESS_UPDATED","detail":"Probe House 4, Other Road, 110xxx"},{"at":"2026-12-23T06:29:10.059Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"}]}`
+  - got: `{"awb":"DLVC28D100003","brand":"Sugar Cosmetics","status":"REATTEMPT_SCHEDULED","payment_mode":"COD","cod_amount":999,"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 19 chars]","city":"Delhi","pincode":"110xxx"},"next_attempt":{"date":"2026-12-24","slot":"morning"},"opted_out":false,"timeline":[{"at":"2026-12-22T14:14:24.941Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:27:25.594Z","event":"ADDRESS_UPDATED","detail":"[masked address]"},{"at":"2026-12-23T06:27:25.669Z","event":"ADDRESS_UPDATED","detail":"[masked address]"},{"at":"2026-12-23T06:29:10.059Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"}]}`
   - _timeline events after k1 twice: DELIVERY_FAILED, ADDRESS_UPDATED, ADDRESS_UPDATED, REATTEMPT_SCHEDULED_
 
 ### Check 3: same key, different body (shipment DLVC28D100003)
@@ -90,7 +90,7 @@ Dates used: valid 2026-12-23, 2026-12-24, 2026-12-25, 2026-12-26; Sunday 2026-12
   - got: `{"awb":"DLVC28D100003","status":"REATTEMPT_SCHEDULED","next_attempt":{"date":"2026-12-24","slot":"morning"},"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 19 chars]","city":"Delhi","pincode":"110xxx"},"payment_mode":"COD","payment_link":null,"opted_out":false}`
 - **shipment DLVC28D100003** `GET /v1/shipments/DLVC28D100003` → **200** in 71 ms
   - headers: `{"content-type":"application/json"}`
-  - got: `{"awb":"DLVC28D100003","brand":"Sugar Cosmetics","status":"REATTEMPT_SCHEDULED","payment_mode":"COD","cod_amount":999,"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 19 chars]","city":"Delhi","pincode":"110xxx"},"next_attempt":{"date":"2026-12-24","slot":"morning"},"opted_out":false,"timeline":[{"at":"2026-12-22T14:14:24.941Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:27:25.594Z","event":"ADDRESS_UPDATED","detail":"Probe House 3, Test Road, 110xxx"},{"at":"2026-12-23T06:27:25.669Z","event":"ADDRESS_UPDATED","detail":"Probe House 4, Other Road, 110xxx"},{"at":"2026-12-23T06:29:10.059Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"}]}`
+  - got: `{"awb":"DLVC28D100003","brand":"Sugar Cosmetics","status":"REATTEMPT_SCHEDULED","payment_mode":"COD","cod_amount":999,"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 19 chars]","city":"Delhi","pincode":"110xxx"},"next_attempt":{"date":"2026-12-24","slot":"morning"},"opted_out":false,"timeline":[{"at":"2026-12-22T14:14:24.941Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:27:25.594Z","event":"ADDRESS_UPDATED","detail":"[masked address]"},{"at":"2026-12-23T06:27:25.669Z","event":"ADDRESS_UPDATED","detail":"[masked address]"},{"at":"2026-12-23T06:29:10.059Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"}]}`
 
 ### Check 2: second re-attempt, new key (shipment DLVC28D100003)
 
@@ -100,7 +100,7 @@ Dates used: valid 2026-12-23, 2026-12-24, 2026-12-25, 2026-12-26; Sunday 2026-12
   - got: `{"awb":"DLVC28D100003","status":"REATTEMPT_SCHEDULED","next_attempt":{"date":"2026-12-24","slot":"evening"},"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 19 chars]","city":"Delhi","pincode":"110xxx"},"payment_mode":"COD","payment_link":null,"opted_out":false}`
 - **shipment DLVC28D100003** `GET /v1/shipments/DLVC28D100003` → **200** in 66 ms
   - headers: `{"content-type":"application/json"}`
-  - got: `{"awb":"DLVC28D100003","brand":"Sugar Cosmetics","status":"REATTEMPT_SCHEDULED","payment_mode":"COD","cod_amount":999,"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 19 chars]","city":"Delhi","pincode":"110xxx"},"next_attempt":{"date":"2026-12-24","slot":"evening"},"opted_out":false,"timeline":[{"at":"2026-12-22T14:14:24.941Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:27:25.594Z","event":"ADDRESS_UPDATED","detail":"Probe House 3, Test Road, 110xxx"},{"at":"2026-12-23T06:27:25.669Z","event":"ADDRESS_UPDATED","detail":"Probe House 4, Other Road, 110xxx"},{"at":"2026-12-23T06:29:10.059Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"},{"at":"2026-12-23T06:29:10.416Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 evening: probe"}]}`
+  - got: `{"awb":"DLVC28D100003","brand":"Sugar Cosmetics","status":"REATTEMPT_SCHEDULED","payment_mode":"COD","cod_amount":999,"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 19 chars]","city":"Delhi","pincode":"110xxx"},"next_attempt":{"date":"2026-12-24","slot":"evening"},"opted_out":false,"timeline":[{"at":"2026-12-22T14:14:24.941Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:27:25.594Z","event":"ADDRESS_UPDATED","detail":"[masked address]"},{"at":"2026-12-23T06:27:25.669Z","event":"ADDRESS_UPDATED","detail":"[masked address]"},{"at":"2026-12-23T06:29:10.059Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"},{"at":"2026-12-23T06:29:10.416Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 evening: probe"}]}`
   - _next_attempt now: {"date":"2026-12-24","slot":"evening"}_
 
 ### Check 5b: address change after a booking (shipment DLVC28D100003)
@@ -111,7 +111,7 @@ Dates used: valid 2026-12-23, 2026-12-24, 2026-12-25, 2026-12-26; Sunday 2026-12
   - got: `{"awb":"DLVC28D100003","status":"REATTEMPT_SCHEDULED","next_attempt":{"date":"2026-12-24","slot":"evening"},"address":{"line1":"[masked, 24 chars]","landmark":"[masked, 15 chars]","city":"Delhi","pincode":"110xxx"},"payment_mode":"COD","payment_link":null,"opted_out":false}`
 - **shipment DLVC28D100003** `GET /v1/shipments/DLVC28D100003` → **200** in 64 ms
   - headers: `{"content-type":"application/json"}`
-  - got: `{"awb":"DLVC28D100003","brand":"Sugar Cosmetics","status":"REATTEMPT_SCHEDULED","payment_mode":"COD","cod_amount":999,"address":{"line1":"[masked, 24 chars]","landmark":"[masked, 15 chars]","city":"Delhi","pincode":"110xxx"},"next_attempt":{"date":"2026-12-24","slot":"evening"},"opted_out":false,"timeline":[{"at":"2026-12-22T14:14:24.941Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:27:25.594Z","event":"ADDRESS_UPDATED","detail":"Probe House 3, Test Road, 110xxx"},{"at":"2026-12-23T06:27:25.669Z","event":"ADDRESS_UPDATED","detail":"Probe House 4, Other Road, 110xxx"},{"at":"2026-12-23T06:29:10.059Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"},{"at":"2026-12-23T06:29:10.416Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 evening: probe"},{"at":"2026-12-23T06:29:10.553Z","event":"ADDRESS_UPDATED","detail":"Probe House 2, Test Road, 110xxx"}]}`
+  - got: `{"awb":"DLVC28D100003","brand":"Sugar Cosmetics","status":"REATTEMPT_SCHEDULED","payment_mode":"COD","cod_amount":999,"address":{"line1":"[masked, 24 chars]","landmark":"[masked, 15 chars]","city":"Delhi","pincode":"110xxx"},"next_attempt":{"date":"2026-12-24","slot":"evening"},"opted_out":false,"timeline":[{"at":"2026-12-22T14:14:24.941Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:27:25.594Z","event":"ADDRESS_UPDATED","detail":"[masked address]"},{"at":"2026-12-23T06:27:25.669Z","event":"ADDRESS_UPDATED","detail":"[masked address]"},{"at":"2026-12-23T06:29:10.059Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"},{"at":"2026-12-23T06:29:10.416Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 evening: probe"},{"at":"2026-12-23T06:29:10.553Z","event":"ADDRESS_UPDATED","detail":"[masked address]"}]}`
   - _next_attempt after address: {"date":"2026-12-24","slot":"evening"}; status REATTEMPT_SCHEDULED_
 
 ### Check 4a: RTO after a re-attempt (shipment DLVC28D100005)
@@ -126,7 +126,7 @@ Dates used: valid 2026-12-23, 2026-12-24, 2026-12-25, 2026-12-26; Sunday 2026-12
   - got: `{"awb":"DLVC28D100005","status":"RTO_CONFIRMED","next_attempt":{"date":"2026-12-24","slot":"morning"},"address":{"line1":"[masked, 13 chars]","landmark":null,"city":"Jaipur","pincode":"302xxx"},"payment_mode":"COD","payment_link":null,"opted_out":false}`
 - **shipment DLVC28D100005** `GET /v1/shipments/DLVC28D100005` → **200** in 79 ms
   - headers: `{"content-type":"application/json"}`
-  - got: `{"awb":"DLVC28D100005","brand":"Bewakoof","status":"RTO_CONFIRMED","payment_mode":"COD","cod_amount":549,"address":{"line1":"[masked, 13 chars]","landmark":null,"city":"Jaipur","pincode":"302xxx"},"next_attempt":{"date":"2026-12-24","slot":"morning"},"opted_out":false,"timeline":[{"at":"2026-12-21T14:09:52.052Z","event":"DELIVERY_FAILED","detail":"COD_NOT_READY"},{"at":"2026-12-23T06:27:26.762Z","event":"ADDRESS_UPDATED","detail":"Probe House 8, 302xxx"},{"at":"2026-12-23T06:27:26.849Z","event":"ADDRESS_UPDATED","detail":"Probe House 9, 302xxx"},{"at":"2026-12-23T06:29:10.688Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"},{"at":"2026-12-23T06:29:10.762Z","event":"RTO_CONFIRMED","detail":"probe: customer refused"}]}`
+  - got: `{"awb":"DLVC28D100005","brand":"Bewakoof","status":"RTO_CONFIRMED","payment_mode":"COD","cod_amount":549,"address":{"line1":"[masked, 13 chars]","landmark":null,"city":"Jaipur","pincode":"302xxx"},"next_attempt":{"date":"2026-12-24","slot":"morning"},"opted_out":false,"timeline":[{"at":"2026-12-21T14:09:52.052Z","event":"DELIVERY_FAILED","detail":"COD_NOT_READY"},{"at":"2026-12-23T06:27:26.762Z","event":"ADDRESS_UPDATED","detail":"[masked address]"},{"at":"2026-12-23T06:27:26.849Z","event":"ADDRESS_UPDATED","detail":"[masked address]"},{"at":"2026-12-23T06:29:10.688Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"},{"at":"2026-12-23T06:29:10.762Z","event":"RTO_CONFIRMED","detail":"probe: customer refused"}]}`
 - **NDR by AWB after RTO (closed?)** `GET /v1/ndr?awb=DLVC28D100005` → **200** in 125 ms
   - headers: `{"content-type":"application/json"}`
   - got: `{"data":[{"ndr_id":"NDRC28D00006","awb":"DLVC28D100005","brand":"Bewakoof","reason_code":"COD_NOT_READY","courier_remark":"Customer did not have cash","attempt_no":2,"attempted_at":"2026-12-21T14:09:52.052Z","payment_mode":"COD","cod_amount":549,"customer":{"name":"[masked, 14 chars]","phone":"[masked, 10 chars]","preferred_language":"hi"},"address":{"line1":"[masked, 15 chars]","city":"Jaipur","pincode":"302xxx"},"items":[{"sku":"SKU5969","name":"[masked, 7 chars]","qty":1}],"status":"closed"}],"page":1,"per_page":1,"total":1,"next_page":null}`
@@ -165,7 +165,7 @@ Dates used: valid 2026-12-23, 2026-12-24, 2026-12-25, 2026-12-26; Sunday 2026-12
   - got: `{"awb":"DLVC28D100007","status":"NDR","next_attempt":null,"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 19 chars]","city":"Coimbatore","pincode":"641xxx"},"payment_mode":"COD","payment_link":null,"opted_out":false}`
 - **shipment DLVC28D100007** `GET /v1/shipments/DLVC28D100007` → **200** in 61 ms
   - headers: `{"content-type":"application/json"}`
-  - got: `{"awb":"DLVC28D100007","brand":"Lenskart Lite","status":"NDR","payment_mode":"COD","cod_amount":1649,"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 19 chars]","city":"Coimbatore","pincode":"641xxx"},"next_attempt":null,"opted_out":false,"timeline":[{"at":"2026-12-21T01:12:28.452Z","event":"DELIVERY_FAILED","detail":"FUTURE_DELIVERY_REQUESTED"},{"at":"2026-12-23T06:30:10.834Z","event":"ADDRESS_UPDATED","detail":"Probe House 3, Test Road, 641xxx"},{"at":"2026-12-23T06:30:10.917Z","event":"ADDRESS_UPDATED","detail":"Probe House 4, Other Road, 641xxx"}]}`
+  - got: `{"awb":"DLVC28D100007","brand":"Lenskart Lite","status":"NDR","payment_mode":"COD","cod_amount":1649,"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 19 chars]","city":"Coimbatore","pincode":"641xxx"},"next_attempt":null,"opted_out":false,"timeline":[{"at":"2026-12-21T01:12:28.452Z","event":"DELIVERY_FAILED","detail":"FUTURE_DELIVERY_REQUESTED"},{"at":"2026-12-23T06:30:10.834Z","event":"ADDRESS_UPDATED","detail":"[masked address]"},{"at":"2026-12-23T06:30:10.917Z","event":"ADDRESS_UPDATED","detail":"[masked address]"}]}`
 
 ### Check 7: error bodies (shipment DLVC28D100008)
 
@@ -223,7 +223,7 @@ Dates used: valid 2026-12-23, 2026-12-24, 2026-12-25, 2026-12-26; Sunday 2026-12
   - got: `{"awb":"DLVC28D100008","status":"REATTEMPT_SCHEDULED","next_attempt":{"date":"2026-12-24","slot":"morning"},"address":{"line1":"[masked, 13 chars]","landmark":"[masked, 1 chars]","city":"Pune","pincode":"110xxx"},"payment_mode":"COD","payment_link":null,"opted_out":false}`
 - **shipment DLVC28D100008** `GET /v1/shipments/DLVC28D100008` → **200** in 57 ms
   - headers: `{"content-type":"application/json"}`
-  - got: `{"awb":"DLVC28D100008","brand":"Bombay Shaving Co","status":"REATTEMPT_SCHEDULED","payment_mode":"COD","cod_amount":1149,"address":{"line1":"[masked, 13 chars]","landmark":"[masked, 1 chars]","city":"Pune","pincode":"110xxx"},"next_attempt":{"date":"2026-12-24","slot":"morning"},"opted_out":false,"timeline":[{"at":"2026-12-23T01:44:57.861Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:30:11.379Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"},{"at":"2026-12-23T06:30:12.299Z","event":"ADDRESS_UPDATED","detail":"Probe House 7, 110xxx"}]}`
+  - got: `{"awb":"DLVC28D100008","brand":"Bombay Shaving Co","status":"REATTEMPT_SCHEDULED","payment_mode":"COD","cod_amount":1149,"address":{"line1":"[masked, 13 chars]","landmark":"[masked, 1 chars]","city":"Pune","pincode":"110xxx"},"next_attempt":{"date":"2026-12-24","slot":"morning"},"opted_out":false,"timeline":[{"at":"2026-12-23T01:44:57.861Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:30:11.379Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"},{"at":"2026-12-23T06:30:12.299Z","event":"ADDRESS_UPDATED","detail":"[masked address]"}]}`
 
 ### Check 8: empty landmark (shipment DLVC28D100009)
 
@@ -240,7 +240,7 @@ Dates used: valid 2026-12-23, 2026-12-24, 2026-12-25, 2026-12-26; Sunday 2026-12
   - got: `{"error":{"code":"INTERNAL","message":"Upstream timeout"}}`
 - **shipment DLVC28D100009 (try 2)** `GET /v1/shipments/DLVC28D100009` → **200** in 75 ms
   - headers: `{"content-type":"application/json"}`
-  - got: `{"awb":"DLVC28D100009","brand":"boAt","status":"NDR","payment_mode":"COD","cod_amount":349,"address":{"line1":"[masked, 13 chars]","landmark":null,"city":"Lucknow","pincode":"226xxx"},"next_attempt":null,"opted_out":false,"timeline":[{"at":"2026-12-19T23:03:32.217Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_REFUSED"},{"at":"2026-12-23T06:30:12.419Z","event":"ADDRESS_UPDATED","detail":"Probe House 8, 226xxx"},{"at":"2026-12-23T06:30:12.479Z","event":"ADDRESS_UPDATED","detail":"Probe House 9, 226xxx"}]}`
+  - got: `{"awb":"DLVC28D100009","brand":"boAt","status":"NDR","payment_mode":"COD","cod_amount":349,"address":{"line1":"[masked, 13 chars]","landmark":null,"city":"Lucknow","pincode":"226xxx"},"next_attempt":null,"opted_out":false,"timeline":[{"at":"2026-12-19T23:03:32.217Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_REFUSED"},{"at":"2026-12-23T06:30:12.419Z","event":"ADDRESS_UPDATED","detail":"[masked address]"},{"at":"2026-12-23T06:30:12.479Z","event":"ADDRESS_UPDATED","detail":"[masked address]"}]}`
 
 ### Payment mode and opt-out (shipment DLVC28D100010)
 
@@ -405,7 +405,7 @@ Dates used: valid 2026-12-23, 2026-12-24, 2026-12-25, 2026-12-26; Sunday 2026-12
   - got: `{"awb":"DLVC28D100000","status":"REATTEMPT_SCHEDULED","next_attempt":{"date":"2026-12-24","slot":"evening"},"address":{"line1":"[masked, 24 chars]","landmark":"[masked, 15 chars]","city":"Mumbai","pincode":"400xxx"},"payment_mode":"COD","payment_link":null,"opted_out":false}`
 - **shipment DLVC28D100000** `GET /v1/shipments/DLVC28D100000` → **200** in 60 ms
   - headers: `{"content-type":"application/json"}`
-  - got: `{"awb":"DLVC28D100000","brand":"Wakefit","status":"REATTEMPT_SCHEDULED","payment_mode":"COD","cod_amount":399,"address":{"line1":"[masked, 24 chars]","landmark":"[masked, 15 chars]","city":"Mumbai","pincode":"400xxx"},"next_attempt":{"date":"2026-12-24","slot":"evening"},"opted_out":false,"timeline":[{"at":"2026-12-19T22:50:42.847Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:26:25.332Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"},{"at":"2026-12-23T06:26:25.668Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 evening: probe"},{"at":"2026-12-23T06:26:25.788Z","event":"ADDRESS_UPDATED","detail":"Probe House 2, Test Road, 400xxx"}]}`
+  - got: `{"awb":"DLVC28D100000","brand":"Wakefit","status":"REATTEMPT_SCHEDULED","payment_mode":"COD","cod_amount":399,"address":{"line1":"[masked, 24 chars]","landmark":"[masked, 15 chars]","city":"Mumbai","pincode":"400xxx"},"next_attempt":{"date":"2026-12-24","slot":"evening"},"opted_out":false,"timeline":[{"at":"2026-12-19T22:50:42.847Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:26:25.332Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"},{"at":"2026-12-23T06:26:25.668Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 evening: probe"},{"at":"2026-12-23T06:26:25.788Z","event":"ADDRESS_UPDATED","detail":"[masked address]"}]}`
   - _next_attempt after address: {"date":"2026-12-24","slot":"evening"}; status REATTEMPT_SCHEDULED_
 
 ### Check 4a: RTO after a re-attempt (shipment DLVC28D100001)
@@ -455,7 +455,7 @@ Dates used: valid 2026-12-23, 2026-12-24, 2026-12-25, 2026-12-26; Sunday 2026-12
   - got: `{"awb":"DLVC28D100003","status":"NDR","next_attempt":null,"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 19 chars]","city":"Delhi","pincode":"110xxx"},"payment_mode":"COD","payment_link":null,"opted_out":false}`
 - **shipment DLVC28D100003** `GET /v1/shipments/DLVC28D100003` → **200** in 61 ms
   - headers: `{"content-type":"application/json"}`
-  - got: `{"awb":"DLVC28D100003","brand":"Sugar Cosmetics","status":"NDR","payment_mode":"COD","cod_amount":999,"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 19 chars]","city":"Delhi","pincode":"110xxx"},"next_attempt":null,"opted_out":false,"timeline":[{"at":"2026-12-22T14:14:24.941Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:27:25.594Z","event":"ADDRESS_UPDATED","detail":"Probe House 3, Test Road, 110xxx"},{"at":"2026-12-23T06:27:25.669Z","event":"ADDRESS_UPDATED","detail":"Probe House 4, Other Road, 110xxx"}]}`
+  - got: `{"awb":"DLVC28D100003","brand":"Sugar Cosmetics","status":"NDR","payment_mode":"COD","cod_amount":999,"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 19 chars]","city":"Delhi","pincode":"110xxx"},"next_attempt":null,"opted_out":false,"timeline":[{"at":"2026-12-22T14:14:24.941Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:27:25.594Z","event":"ADDRESS_UPDATED","detail":"[masked address]"},{"at":"2026-12-23T06:27:25.669Z","event":"ADDRESS_UPDATED","detail":"[masked address]"}]}`
 
 ### Check 7: error bodies (shipment DLVC28D100004)
 
@@ -506,7 +506,7 @@ Dates used: valid 2026-12-23, 2026-12-24, 2026-12-25, 2026-12-26; Sunday 2026-12
   - got: `{"awb":"DLVC28D100004","status":"REATTEMPT_SCHEDULED","next_attempt":{"date":"2026-12-24","slot":"morning"},"address":{"line1":"[masked, 13 chars]","landmark":"[masked, 1 chars]","city":"Bengaluru","pincode":"400xxx"},"payment_mode":"COD","payment_link":null,"opted_out":false}`
 - **shipment DLVC28D100004** `GET /v1/shipments/DLVC28D100004` → **200** in 97 ms
   - headers: `{"content-type":"application/json"}`
-  - got: `{"awb":"DLVC28D100004","brand":"Mamaearth","status":"REATTEMPT_SCHEDULED","payment_mode":"COD","cod_amount":999,"address":{"line1":"[masked, 13 chars]","landmark":"[masked, 1 chars]","city":"Bengaluru","pincode":"400xxx"},"next_attempt":{"date":"2026-12-24","slot":"morning"},"opted_out":false,"timeline":[{"at":"2026-12-21T05:39:16.953Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:27:26.138Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"},{"at":"2026-12-23T06:27:26.583Z","event":"ADDRESS_UPDATED","detail":"Probe House 7, 400xxx"}]}`
+  - got: `{"awb":"DLVC28D100004","brand":"Mamaearth","status":"REATTEMPT_SCHEDULED","payment_mode":"COD","cod_amount":999,"address":{"line1":"[masked, 13 chars]","landmark":"[masked, 1 chars]","city":"Bengaluru","pincode":"400xxx"},"next_attempt":{"date":"2026-12-24","slot":"morning"},"opted_out":false,"timeline":[{"at":"2026-12-21T05:39:16.953Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:27:26.138Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"},{"at":"2026-12-23T06:27:26.583Z","event":"ADDRESS_UPDATED","detail":"[masked address]"}]}`
 
 ### Check 8: empty landmark (shipment DLVC28D100005)
 
@@ -520,7 +520,7 @@ Dates used: valid 2026-12-23, 2026-12-24, 2026-12-25, 2026-12-26; Sunday 2026-12
   - got: `{"awb":"DLVC28D100005","status":"NDR","next_attempt":null,"address":{"line1":"[masked, 13 chars]","landmark":null,"city":"Jaipur","pincode":"302xxx"},"payment_mode":"COD","payment_link":null,"opted_out":false}`
 - **shipment DLVC28D100005** `GET /v1/shipments/DLVC28D100005` → **200** in 66 ms
   - headers: `{"content-type":"application/json"}`
-  - got: `{"awb":"DLVC28D100005","brand":"Bewakoof","status":"NDR","payment_mode":"COD","cod_amount":549,"address":{"line1":"[masked, 13 chars]","landmark":null,"city":"Jaipur","pincode":"302xxx"},"next_attempt":null,"opted_out":false,"timeline":[{"at":"2026-12-21T14:09:52.052Z","event":"DELIVERY_FAILED","detail":"COD_NOT_READY"},{"at":"2026-12-23T06:27:26.762Z","event":"ADDRESS_UPDATED","detail":"Probe House 8, 302xxx"},{"at":"2026-12-23T06:27:26.849Z","event":"ADDRESS_UPDATED","detail":"Probe House 9, 302xxx"}]}`
+  - got: `{"awb":"DLVC28D100005","brand":"Bewakoof","status":"NDR","payment_mode":"COD","cod_amount":549,"address":{"line1":"[masked, 13 chars]","landmark":null,"city":"Jaipur","pincode":"302xxx"},"next_attempt":null,"opted_out":false,"timeline":[{"at":"2026-12-21T14:09:52.052Z","event":"DELIVERY_FAILED","detail":"COD_NOT_READY"},{"at":"2026-12-23T06:27:26.762Z","event":"ADDRESS_UPDATED","detail":"[masked address]"},{"at":"2026-12-23T06:27:26.849Z","event":"ADDRESS_UPDATED","detail":"[masked address]"}]}`
 
 ### Payment mode and opt-out (shipment DLVC28D100006)
 
@@ -574,3 +574,99 @@ Dates used: valid 2026-12-23, 2026-12-24, 2026-12-25, 2026-12-26; Sunday 2026-12
   - _closed total after writes: 4; AWBs: DLVC28D100000, DLVC28D100001, DLVC28D100002, DLVC28D100004_
 
 Total calls: 60.
+
+## Check 1 again, 57 minutes later (2026-12-23T07:28:36.490Z)
+
+- **same body, same key k1** `POST /v1/shipments/DLVC28D100003/reattempt` key `probe-20261223062908-k1` → **200** in 341 ms
+  - sent: `{"date":"2026-12-24","slot":"morning","note":"probe"}`
+  - headers: `{"content-type":"application/json","idempotent-replay":"true"}`
+  - got: `{"awb":"DLVC28D100003","status":"REATTEMPT_SCHEDULED","next_attempt":{"date":"2026-12-24","slot":"morning"},"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 19 chars]","city":"Delhi","pincode":"110xxx"},"payment_mode":"COD","payment_link":null,"opted_out":false}`
+- **shipment DLVC28D100003** `GET /v1/shipments/DLVC28D100003` → **200** in 136 ms
+  - headers: `{"content-type":"application/json"}`
+  - got: `{"awb":"DLVC28D100003","brand":"Sugar Cosmetics","status":"REATTEMPT_SCHEDULED","payment_mode":"COD","cod_amount":999,"address":{"line1":"[masked, 24 chars]","landmark":"[masked, 15 chars]","city":"Delhi","pincode":"110xxx"},"next_attempt":{"date":"2026-12-24","slot":"evening"},"opted_out":false,"timeline":[{"at":"2026-12-22T14:14:24.941Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:27:25.594Z","event":"ADDRESS_UPDATED","detail":"[masked address]"},{"at":"2026-12-23T06:27:25.669Z","event":"ADDRESS_UPDATED","detail":"[masked address]"},{"at":"2026-12-23T06:29:10.059Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"},{"at":"2026-12-23T06:29:10.416Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 evening: probe"},{"at":"2026-12-23T06:29:10.553Z","event":"ADDRESS_UPDATED","detail":"[masked address]"}]}`
+
+## Checks 14 to 16 (2026-12-23T07:28:48.594Z)
+
+
+### Three fresh sandbox NDRs
+
+- **create x1** `POST /v1/sandbox/ndr` key `probe-20261223072848-x1` → **201** in 264 ms
+  - sent: `{"reason_code":"CUSTOMER_NOT_REACHABLE","language":"en","customer_name":"[masked, 12 chars]"}`
+  - headers: `{"content-type":"application/json"}`
+  - got: `{"ndr_id":"NDRS7ACA5C9B","awb":"DLVS7D533C1B","brand":"Wakefit","reason_code":"CUSTOMER_NOT_REACHABLE","courier_remark":"Phone switched off, no answer at door","attempt_no":2,"attempted_at":"2026-12-23T07:28:49.253Z","payment_mode":"COD","cod_amount":399,"customer":{"name":"[masked, 12 chars]","phone":"[masked, 10 chars]","preferred_language":"en"},"address":{"line1":"[masked, 16 chars]","city":"Mumbai","pincode":"400xxx"},"items":[{"sku":"SKU8413","name":"[masked, 5 chars]","qty":1}]}`
+- **create x2** `POST /v1/sandbox/ndr` key `probe-20261223072848-x2` → **201** in 161 ms
+  - sent: `{"reason_code":"CUSTOMER_NOT_REACHABLE","language":"en","customer_name":"[masked, 12 chars]"}`
+  - headers: `{"content-type":"application/json"}`
+  - got: `{"ndr_id":"NDRSC4E12075","awb":"DLVS084088A4","brand":"Wakefit","reason_code":"CUSTOMER_NOT_REACHABLE","courier_remark":"Phone switched off, no answer at door","attempt_no":2,"attempted_at":"2026-12-23T07:28:49.414Z","payment_mode":"COD","cod_amount":399,"customer":{"name":"[masked, 12 chars]","phone":"[masked, 10 chars]","preferred_language":"en"},"address":{"line1":"[masked, 16 chars]","city":"Mumbai","pincode":"400xxx"},"items":[{"sku":"SKU8413","name":"[masked, 5 chars]","qty":1}]}`
+- **create x3** `POST /v1/sandbox/ndr` key `probe-20261223072848-x3` → **201** in 72 ms
+  - sent: `{"reason_code":"CUSTOMER_NOT_REACHABLE","language":"en","customer_name":"[masked, 12 chars]"}`
+  - headers: `{"content-type":"application/json"}`
+  - got: `{"ndr_id":"NDRSCB26E251","awb":"DLVS70B34C0F","brand":"Wakefit","reason_code":"CUSTOMER_NOT_REACHABLE","courier_remark":"Phone switched off, no answer at door","attempt_no":2,"attempted_at":"2026-12-23T07:28:49.484Z","payment_mode":"COD","cod_amount":399,"customer":{"name":"[masked, 12 chars]","phone":"[masked, 10 chars]","preferred_language":"en"},"address":{"line1":"[masked, 16 chars]","city":"Mumbai","pincode":"400xxx"},"items":[{"sku":"SKU8413","name":"[masked, 5 chars]","qty":1}]}`
+- **first seeded NDR, to compare its phone** `GET /v1/ndr?awb=DLVC28D100000` → **200** in 70 ms
+  - headers: `{"content-type":"application/json"}`
+  - got: `{"data":[{"ndr_id":"NDRC28D00001","awb":"DLVC28D100000","brand":"Wakefit","reason_code":"CUSTOMER_NOT_REACHABLE","courier_remark":"Phone switched off, no answer at door","attempt_no":2,"attempted_at":"2026-12-19T22:50:42.847Z","payment_mode":"COD","cod_amount":399,"customer":{"name":"[masked, 12 chars]","phone":"[masked, 10 chars]","preferred_language":null},"address":{"line1":"[masked, 16 chars]","city":"Mumbai","pincode":"400xxx"},"items":[{"sku":"SKU8413","name":"[masked, 5 chars]","qty":1}],"status":"closed"}],"page":1,"per_page":1,"total":1,"next_page":null}`
+  - _same phone on all three new NDRs: true; same as the first seeded NDR: true_
+
+### Check 14: address change after a booking (shipment DLVS70B34C0F)
+
+- **re-attempt, key kc** `POST /v1/shipments/DLVS70B34C0F/reattempt` key `probe-20261223072848-kc` → **200** in 81 ms
+  - sent: `{"date":"2026-12-24","slot":"morning","note":"probe"}`
+  - headers: `{"content-type":"application/json"}`
+  - got: `{"awb":"DLVS70B34C0F","status":"REATTEMPT_SCHEDULED","next_attempt":{"date":"2026-12-24","slot":"morning"},"address":{"line1":"[masked, 16 chars]","city":"Mumbai","pincode":"400xxx"},"payment_mode":"COD","payment_link":null,"opted_out":false}`
+- **address after booking** `POST /v1/shipments/DLVS70B34C0F/address` key `probe-20261223072848-addr3` → **200** in 79 ms
+  - sent: `{"line1":"[masked, 25 chars]","landmark":"[masked, 15 chars]","city":"Mumbai","pincode":"400xxx"}`
+  - headers: `{"content-type":"application/json"}`
+  - got: `{"awb":"DLVS70B34C0F","status":"REATTEMPT_SCHEDULED","next_attempt":{"date":"2026-12-24","slot":"morning"},"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 15 chars]","city":"Mumbai","pincode":"400xxx"},"payment_mode":"COD","payment_link":null,"opted_out":false}`
+- **shipment DLVS70B34C0F** `GET /v1/shipments/DLVS70B34C0F` → **200** in 62 ms
+  - headers: `{"content-type":"application/json"}`
+  - got: `{"awb":"DLVS70B34C0F","brand":"Wakefit","status":"REATTEMPT_SCHEDULED","payment_mode":"COD","cod_amount":399,"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 15 chars]","city":"Mumbai","pincode":"400xxx"},"next_attempt":{"date":"2026-12-24","slot":"morning"},"opted_out":false,"timeline":[{"at":"2026-12-23T07:28:49.484Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T07:28:49.642Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"},{"at":"2026-12-23T07:28:49.721Z","event":"ADDRESS_UPDATED","detail":"[masked address]"}]}`
+  - _after the address change: status REATTEMPT_SCHEDULED, next_attempt {"date":"2026-12-24","slot":"morning"}_
+
+### Check 15: opt-out on DLVS7D533C1B; does it block DLVS084088A4, same phone: true?
+
+- **opt-out DLVS7D533C1B** `POST /v1/shipments/DLVS7D533C1B/opt-out` key `probe-20261223072848-opt1` → **200** in 58 ms
+  - sent: `{}`
+  - headers: `{"content-type":"application/json"}`
+  - got: `{"awb":"DLVS7D533C1B","status":"NDR","next_attempt":null,"address":{"line1":"[masked, 16 chars]","city":"Mumbai","pincode":"400xxx"},"payment_mode":"COD","payment_link":null,"opted_out":true}`
+- **re-attempt on DLVS084088A4, new key** `POST /v1/shipments/DLVS084088A4/reattempt` key `probe-20261223072848-r2` → **200** in 68 ms
+  - sent: `{"date":"2026-12-24","slot":"morning","note":"probe"}`
+  - headers: `{"content-type":"application/json"}`
+  - got: `{"awb":"DLVS084088A4","status":"REATTEMPT_SCHEDULED","next_attempt":{"date":"2026-12-24","slot":"morning"},"address":{"line1":"[masked, 16 chars]","city":"Mumbai","pincode":"400xxx"},"payment_mode":"COD","payment_link":null,"opted_out":false}`
+- **shipment DLVS084088A4** `GET /v1/shipments/DLVS084088A4` → **200** in 60 ms
+  - headers: `{"content-type":"application/json"}`
+  - got: `{"awb":"DLVS084088A4","brand":"Wakefit","status":"REATTEMPT_SCHEDULED","payment_mode":"COD","cod_amount":399,"address":{"line1":"[masked, 16 chars]","city":"Mumbai","pincode":"400xxx"},"next_attempt":{"date":"2026-12-24","slot":"morning"},"opted_out":false,"timeline":[{"at":"2026-12-23T07:28:49.414Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T07:28:49.907Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"}]}`
+  - _write on the other AWB: 200; its opted_out: false_
+- **shipment DLVC28D100000** `GET /v1/shipments/DLVC28D100000` → **200** in 60 ms
+  - headers: `{"content-type":"application/json"}`
+  - got: `{"awb":"DLVC28D100000","brand":"Wakefit","status":"REATTEMPT_SCHEDULED","payment_mode":"COD","cod_amount":399,"address":{"line1":"[masked, 24 chars]","landmark":"[masked, 15 chars]","city":"Mumbai","pincode":"400xxx"},"next_attempt":{"date":"2026-12-24","slot":"evening"},"opted_out":false,"timeline":[{"at":"2026-12-19T22:50:42.847Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T06:26:25.332Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"},{"at":"2026-12-23T06:26:25.668Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 evening: probe"},{"at":"2026-12-23T06:26:25.788Z","event":"ADDRESS_UPDATED","detail":"[masked address]"}]}`
+  - _first seeded shipment opted_out after this: false_
+
+### Check 16: booking saved, then opt-out, then the same key again (shipment DLVS70B34C0F)
+
+- **opt-out DLVS70B34C0F** `POST /v1/shipments/DLVS70B34C0F/opt-out` key `probe-20261223072848-opt3` → **200** in 86 ms
+  - sent: `{}`
+  - headers: `{"content-type":"application/json"}`
+  - got: `{"awb":"DLVS70B34C0F","status":"REATTEMPT_SCHEDULED","next_attempt":{"date":"2026-12-24","slot":"morning"},"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 15 chars]","city":"Mumbai","pincode":"400xxx"},"payment_mode":"COD","payment_link":null,"opted_out":true}`
+- **re-attempt again, same key kc, same body** `POST /v1/shipments/DLVS70B34C0F/reattempt` key `probe-20261223072848-kc` → **200** in 70 ms
+  - sent: `{"date":"2026-12-24","slot":"morning","note":"probe"}`
+  - headers: `{"content-type":"application/json","idempotent-replay":"true"}`
+  - got: `{"awb":"DLVS70B34C0F","status":"REATTEMPT_SCHEDULED","next_attempt":{"date":"2026-12-24","slot":"morning"},"address":{"line1":"[masked, 16 chars]","city":"Mumbai","pincode":"400xxx"},"payment_mode":"COD","payment_link":null,"opted_out":false}`
+  - _answer: 200, replay header: true_
+- **re-attempt, new key** `POST /v1/shipments/DLVS70B34C0F/reattempt` key `probe-20261223072848-kc2` → **409** in 51 ms
+  - sent: `{"date":"2026-12-24","slot":"morning","note":"probe"}`
+  - headers: `{"content-type":"application/json"}`
+  - got: `{"error":{"code":"OPTED_OUT","message":"Customer opted out of messages"}}`
+  - _same request with a new key: 409_
+- **shipment DLVS70B34C0F** `GET /v1/shipments/DLVS70B34C0F` → **200** in 62 ms
+  - headers: `{"content-type":"application/json"}`
+  - got: `{"awb":"DLVS70B34C0F","brand":"Wakefit","status":"REATTEMPT_SCHEDULED","payment_mode":"COD","cod_amount":399,"address":{"line1":"[masked, 25 chars]","landmark":"[masked, 15 chars]","city":"Mumbai","pincode":"400xxx"},"next_attempt":{"date":"2026-12-24","slot":"morning"},"opted_out":true,"timeline":[{"at":"2026-12-23T07:28:49.484Z","event":"DELIVERY_FAILED","detail":"CUSTOMER_NOT_REACHABLE"},{"at":"2026-12-23T07:28:49.642Z","event":"REATTEMPT_SCHEDULED","detail":"2026-12-24 morning: probe"},{"at":"2026-12-23T07:28:49.721Z","event":"ADDRESS_UPDATED","detail":"[masked address]"},{"at":"2026-12-23T07:28:50.116Z","event":"CUSTOMER_OPTED_OUT","detail":""}]}`
+
+Total calls: 15.
+
+## Check 13: 31 fast reads (2026-12-23T07:30:08.616Z)
+
+- **read 31** `GET /v1/ndr?status=open&page=1&per_page=1` → **429** in 77 ms
+  - headers: `{"content-type":"application/json","retry-after":"49"}`
+  - got: `{"error":{"code":"RATE_LIMITED","message":"Too many requests"}}`
+- statuses: 200 200 200 200 200 500 200 200 200 200 200 500 200 200 200 200 200 200 200 200 200 200 200 500 200 500 200 200 200 200 429
+- first success 51779 ms after the burst started (first 429 at 2390 ms, Retry-After 49)

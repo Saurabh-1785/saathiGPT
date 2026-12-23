@@ -4,6 +4,7 @@
 //   npm run probe                 checks 1 to 11, at most 28 calls in any 61 seconds
 //   npm run probe -- --repeat     check 1 again with the same key (run it 1 hour later)
 //   npm run probe -- --burst      check 13: 31 fast reads, over the limit on purpose
+//   npm run probe -- --extra      checks 14 to 16: address after booking, opt-out per phone, key after opt-out
 //
 // Uses TMS_PROBE_KEY. If that is not set, it creates a tenant named "probe" and keeps
 // its key in .cache/probe-key. It never prints a key or a customer's details.
@@ -40,7 +41,11 @@ function maskNumbers(text: string): string {
 
 function mask(v: Json, key = ''): Json {
   if (Array.isArray(v)) return v.map((x) => mask(x, key));
-  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mask(x, k)]));
+  if (v && typeof v === 'object') {
+    // The timeline detail of an address change holds the address itself.
+    if (v.event === 'ADDRESS_UPDATED') return { at: v.at, event: v.event, detail: '[masked address]' };
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mask(x, k)]));
+  }
   if (typeof v === 'string') return maskValue(key, v);
   return v;
 }
@@ -350,13 +355,60 @@ async function burstRun(): Promise<void> {
   }
 }
 
+// Questions asked on 23 December after the first runs. Uses fresh sandbox NDRs.
+async function extraRun(): Promise<void> {
+  const run = now().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14);
+  const k = (name: string) => `probe-${run}-${name}`;
+  const days = nextValidDays();
+  const D = days.valid.find((d) => d !== days.today) ?? days.valid[0]!;
+  lines.push('', `## Checks 14 to 16 (${now().toISOString()})`, '');
+
+  section('Three fresh sandbox NDRs');
+  const made: Json[] = [];
+  for (const name of ['x1', 'x2', 'x3']) {
+    const r = await call(`create ${name}`, 'POST', '/v1/sandbox/ndr', { reason_code: 'CUSTOMER_NOT_REACHABLE', language: 'en', customer_name: 'Probe Tester' }, k(name));
+    made.push(r.body);
+  }
+  const [s1, s2, s3] = made.map((n) => n.awb as string);
+  const phones = made.map((n) => n.customer?.phone as string);
+  const seed = await call('first seeded NDR, to compare its phone', 'GET', '/v1/ndr?awb=DLVC28D100000');
+  const seedPhone = seed.body?.data?.[0]?.customer?.phone as string | undefined;
+  note(`same phone on all three new NDRs: ${phones.every((p) => p === phones[0])}; same as the first seeded NDR: ${phones[0] === seedPhone}`);
+
+  section(`Check 14: address change after a booking (shipment ${s3})`);
+  const booking = { date: D, slot: 'morning', note: 'probe' };
+  await call('re-attempt, key kc', 'POST', `/v1/shipments/${s3}/reattempt`, booking, k('kc'));
+  await call('address after booking', 'POST', `/v1/shipments/${s3}/address`,
+    { line1: 'Probe House 10, Test Road', landmark: 'Near probe park', city: made[2].address.city, pincode: made[2].address.pincode }, k('addr3'));
+  const after14 = await shipment(s3!);
+  note(`after the address change: status ${after14.body?.status}, next_attempt ${JSON.stringify(after14.body?.next_attempt)}`);
+
+  section(`Check 15: opt-out on ${s1}; does it block ${s2}, same phone: ${phones[0] === phones[1]}?`);
+  await call(`opt-out ${s1}`, 'POST', `/v1/shipments/${s1}/opt-out`, {}, k('opt1'));
+  const other = await call(`re-attempt on ${s2}, new key`, 'POST', `/v1/shipments/${s2}/reattempt`, booking, k('r2'));
+  const s2After = await shipment(s2!);
+  note(`write on the other AWB: ${other.status}; its opted_out: ${s2After.body?.opted_out}`);
+  const seedAfter = await shipment('DLVC28D100000');
+  note(`first seeded shipment opted_out after this: ${seedAfter.body?.opted_out}`);
+
+  section(`Check 16: booking saved, then opt-out, then the same key again (shipment ${s3})`);
+  await call(`opt-out ${s3}`, 'POST', `/v1/shipments/${s3}/opt-out`, {}, k('opt3'));
+  const again = await call('re-attempt again, same key kc, same body', 'POST', `/v1/shipments/${s3}/reattempt`, booking, k('kc'));
+  note(`answer: ${again.status}, replay header: ${again.headers['idempotent-replay'] ?? 'none'}`);
+  const fresh = await call('re-attempt, new key', 'POST', `/v1/shipments/${s3}/reattempt`, booking, k('kc2'));
+  note(`same request with a new key: ${fresh.status}`);
+  await shipment(s3!);
+  lines.push('', `Total calls: ${callCount}.`);
+}
+
 async function main(): Promise<void> {
   key = await loadKey();
   mkdirSync('docs', { recursive: true });
   if (process.argv.includes('--repeat')) await repeatRun();
   else if (process.argv.includes('--burst')) await burstRun();
+  else if (process.argv.includes('--extra')) await extraRun();
   else await mainRun();
-  if (process.argv.includes('--repeat') || process.argv.includes('--burst')) appendFileSync(OUT, `${lines.join('\n')}\n`);
+  if (['--repeat', '--burst', '--extra'].some((f) => process.argv.includes(f))) appendFileSync(OUT, `${lines.join('\n')}\n`);
   else writeFileSync(OUT, `${lines.join('\n')}\n`);
   process.stdout.write(`\n${callCount} calls. Masked log in ${OUT}\n`);
 }
