@@ -131,6 +131,14 @@ export function mergeReads(local: ReadResult, llm: ReadResult): ReadResult {
   return { ...merged, intents };
 }
 
+// Sections 8.7 and 11.5: the STOP rules found nothing, but Sarvam says opt_out. Opt out only when it
+// is Sarvam's only intent, with high confidence; otherwise ask once. Read from Sarvam's own answer,
+// because the merge keeps the local reader's intents.
+function llmStop(r: ReadResult): StopResult {
+  if (!r.intents.includes('opt_out')) return 'none';
+  return r.intents.length === 1 && r.confidence === 'high' ? 'opt_out' : 'ask';
+}
+
 export async function readMessage(text: string, ctx: ReadContext, llm: LlmReader | null): Promise<Read> {
   const masked = maskText(text, ctx.customerNames);
   const normal = W.normalize(text);
@@ -160,6 +168,9 @@ export async function readMessage(text: string, ctx: ReadContext, llm: LlmReader
 
   const { result, call } = await llm(masked, ctx);
   if (result?.addressPresent) return local(true, true, call);
-  if (result) return { route: 'llm', stop, hasAddress: false, possibleAddressLeak: false, masked, llmCall: call, result: mergeReads(mine, result) };
+  if (result) {
+    const merged = mergeReads(mine, result);
+    return { route: 'llm', stop: llmStop(result), hasAddress: false, possibleAddressLeak: false, masked, llmCall: call, result: merged };
+  }
   return local(false, false, call, mine);
 }

@@ -131,3 +131,37 @@ describe('7.4 the parser knows every nearness word the detector knows', () => {
     }
   });
 });
+
+describe('7.3 unit numbers with a Hindi or Tamil letter name', () => {
+  it.each(['सी-12, अलीगंज', 'बी 4 लाजपत', 'ஏ-5, அண்ணா தெரு'])('%j is an address', (t) => {
+    expect(detectAddress(t)).toBe(true);
+  });
+
+  it.each(['कल शाम के 4 बजे भेजो', 'परसों सुबह 10 बजे', 'நாளை 5 மணிக்கு வாங்க'])('%j holds no unit number', (t) => {
+    expect(detectAddress(t)).toBe(false);
+  });
+
+  it.each([
+    ['सी-12, अलीगंज, हनुमान मंदिर के सामने, 226001', { line1: 'सी-12, अलीगंज', landmark: 'हनुमान मंदिर', pincode: '226001' }],
+    ['बी 4, लाजपत नगर, 110024', { line1: 'बी 4, लाजपत नगर', pincode: '110024' }],
+    ['ஏ-5, அண்ணா தெரு, 600040', { line1: 'ஏ-5, அண்ணா தெரு', pincode: '600040' }],
+  ])('%j gives line1 with the unit number', (t, want) => {
+    expect(parseAddress(t)).toEqual(want);
+  });
+});
+
+describe('7.4 step 3: any opening phrase that ends in address, pata, पता or முகவரி with is, hai or a colon', () => {
+  it.each([
+    ['correct address is Flat 702, Prestige Towers, Residency Road, opposite Cotton School, 560038', 'Flat 702, Prestige Towers, Residency Road'],
+    ['mera naya pata hai B-4, Lajpat Nagar, metro station ke paas, 110024', 'B-4, Lajpat Nagar'],
+    ['My new delivery address is: House 12, MG Road, 411001', 'House 12, MG Road'],
+    ['मेरा नया पता है सी-12, अलीगंज, 226001', 'सी-12, अलीगंज'],
+    ['என் புது முகவரி: எண் 5, பாரதி தெரு, 600040', 'எண் 5, பாரதி தெரு'],
+  ])('%j', (t, line1) => {
+    expect(parseAddress(t).line1).toBe(line1);
+  });
+
+  it('keeps a line that only mentions the word later', () => {
+    expect(parseAddress('Flat 9, Address Towers, MG Road, 560001').line1).toBe('Flat 9, Address Towers, MG Road');
+  });
+});

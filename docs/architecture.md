@@ -24,3 +24,6 @@ The one phone that every sandbox NDR shares is listed in `SHARED_TEST_PHONES`; f
 
 **23 December. Our own messages in the LLM history.** Section 7.2 asks for masked "us:" lines, but our texts hold the city, the name, the pincode and the address read-back, which 7.2 also says are never sent.
 So each "us:" line is only the template key, such as `[ask.day_slot]`; customer lines stay masked, and an address message is `[ADDRESS MESSAGE]`.
+
+**23 December. A new request while a confirmation is open.** A refusal drops the proposal's delivery goals, and a delivery request drops its return; a change of day or slot keeps the other goals, so "make it evening" to online payment plus Thursday morning keeps the online payment.
+Sarvam's opt_out opts out only as its only intent with high confidence; next to any other intent, or with low confidence, the bot asks once.

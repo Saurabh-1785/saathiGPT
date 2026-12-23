@@ -202,7 +202,8 @@ describe('8.1 what counts as a plain yes', () => {
     'சரி பண்ணுங்க', 'Yes, correct', 'ok thanks',
   ])('%j is a plain yes', (t) => expect(read(t).intents).toEqual(['confirm_yes']));
 
-  it.each(['yes but evening', 'ok cancel it', 'haan?', 'sahi nahi hai', 'theek nahi', 'thanks', 'please', 'yes tomorrow', 'ok fine'])(
+  // Section 8.1 lists fine as a yes word since 23 December, so "ok fine" moved to the plain-yes list below.
+  it.each(['yes but evening', 'ok cancel it', 'haan?', 'sahi nahi hai', 'theek nahi', 'thanks', 'please', 'yes tomorrow'])(
     '%j is not a plain yes',
     (t) => expect(read(t).intents).not.toEqual(['confirm_yes']),
   );
@@ -341,5 +342,84 @@ describe('refusal, added after the holdout', () => {
     'I take it back, send it tomorrow morning',
   ])('%j is not a refusal', (t) => {
     expect(read(t).intents).not.toContain('refuse');
+  });
+});
+
+// Words added after the first run of unseen set 2 (23 December). Each has a sentence where it means something else.
+describe('yes words from section 8.1', () => {
+  it.each(['perfect', 'fine', 'ok fine', 'great', 'good', 'chalega', 'haan chalega', 'ஆமாங்க'])('%j is a plain yes', (t) => {
+    expect(read(t).intents).toEqual(['confirm_yes']);
+  });
+
+  it.each([
+    'not perfect, the box was damaged', 'fine, I do not want it', 'good morning', 'nahi chalega', 'ye nahi chalega, shaam ko bhejo',
+    'ஆமாங்க, ஆனா மாலை வேணும்', 'great, but make it evening',
+  ])('%j is not a plain yes', (t) => {
+    expect(read(t).intents).not.toEqual(['confirm_yes']);
+  });
+
+  it.each(['nahi chalega', 'नहीं चलेगा'])('%j is a no', (t) => {
+    expect(read(t).intents).toEqual(['confirm_no']);
+  });
+});
+
+describe('paying online without cash', () => {
+  it.each(['Is there any way to pay without cash?', 'can I pay other than cash', 'cash ke bina payment ho jayega?', 'बिना नकद के भुगतान कर सकते हैं?', 'பணம் இல்லாமல் கட்ட முடியுமா?'])(
+    '%j is pay_online', (t) => expect(read(t).intents).toContain('pay_online'),
+  );
+
+  it.each(["I'm without cash today, come tomorrow evening", 'aaj cash ke bina hoon, kal shaam aana', 'courier came without change, send it tomorrow'])(
+    '%j is not pay_online', (t) => expect(read(t).intents).not.toContain('pay_online'),
+  );
+});
+
+describe('refusals: no need, bought elsewhere, someone else\'s parcel', () => {
+  it.each([
+    ["I already bought it from a shop, don't need this now", 'does_not_want'],
+    ['bought one elsewhere, no need', 'does_not_want'],
+    ['rehne do ab, doosri jagah se le liya', 'does_not_want'],
+    ['कहीं और से ले लिया, रहने दो', 'does_not_want'],
+    ['வேற கடையில வாங்கிட்டேன், வேண்டாம்', 'does_not_want'],
+    ['kisi aur ka parcel hoga, maine kuch mangaya hi nahi', 'not_ordered'],
+    ['maine mangwaya nahi', 'not_ordered'],
+    ['humne kuch nahi mangvaya', 'not_ordered'],
+    ['naan edhuvum vaangala', 'not_ordered'],
+  ])('%j is a refusal: %s', (t, reason) => {
+    const r = read(t);
+    expect(r.intents).toContain('refuse');
+    expect(r.rtoReason).toBe(reason);
+  });
+
+  it.each([
+    'I already bought it online, where is my parcel?',
+    "I don't need it before Friday, send it Friday morning",
+    'rehne do, kal shaam bhej dena',
+    'maine hi mangaya tha, kal bhej do',
+    'kal kisi aur ka parcel aaya tha, mera kal subah bhejo',
+  ])('%j is not a refusal', (t) => {
+    expect(read(t).intents).not.toContain('refuse');
+  });
+});
+
+describe('Tamil night and Tamil in Roman letters', () => {
+  it.each([
+    ['நாளைக்கு ராத்திரி வாங்க', 1, 'evening'],
+    ['nalaiku kalaila vaanga', 1, 'morning'],
+    ['naalaikki maalaila anuppunga', 1, 'evening'],
+    ['nalaiku mathiyam vaanga', 1, 'afternoon'],
+  ])('%j is offset %i, %s', (t, n, slot) => {
+    const r = read(t);
+    expect(r.day).toEqual({ type: 'offset', offsetDays: n });
+    expect(r.slot).toBe(slot);
+    expect(r.intents).toEqual(['reschedule']);
+  });
+
+  it('a past night is not the slot asked for', () => {
+    const r = read('நேத்து ராத்திரி யாரும் வரல, நாளைக்கு காலை வாங்க');
+    expect(r.slot).toBe('morning');
+  });
+
+  it('a day the customer will not be home is not the day asked for', () => {
+    expect(read('nalaiku naan veetla illa, naalai marunaal kalaila vaanga').day).toEqual({ type: 'offset', offsetDays: 2 });
   });
 });

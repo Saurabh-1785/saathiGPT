@@ -62,3 +62,11 @@ describe('new wordings (reference updated 23 December)', () => {
     'मेरा नंबर हटा कर नया डालो',
   ])('%j stays none', (m) => expect(checkStop(m)).toBe('none'));
 });
+
+describe('quit, added to the reference rules on 23 December', () => {
+  it.each(['quit texting me', 'please quit sending me these messages', 'quit all the msgs'])('%j', (m) => expect(checkStop(m)).toBe('opt_out'));
+
+  it.each(['i quit my job, message me tomorrow', "don't quit sending messages", 'I will quit office early, deliver at 6'])('%j is none', (m) => {
+    expect(checkStop(m)).toBe('none');
+  });
+});

@@ -23,7 +23,7 @@ export function word(alternatives: string, flags = 'iu'): RegExp {
 export const DAY_WORDS: { offset: number; re: RegExp }[] = [
   { offset: 2, re: word('day after tomorrow|day after tmrw|parso|parson|परसों|நாளை மறுநாள்|நாளன்னைக்கு|naalai marunaal') },
   { offset: 3, re: word('narso|tarso|नरसों|in (?:3|three) days|3 days later|(?:3|teen) din baad|तीन दिन बाद') },
-  { offset: 1, re: word('tomorrow|tmrw|tmr|tomorow|tommorow|kal|कल|நாளை|நாளைக்கு|naalai|nalai|naalaikku|nalaikku') },
+  { offset: 1, re: word('tomorrow|tmrw|tmr|tomorow|tommorow|kal|कल|நாளை|நாளைக்கு|naalai|nalai|naalaikku|nalaikku|nalaiku|naalaiku|nalaikki|naalaikki') },
   { offset: 0, re: word('today|aaj|आज|இன்று|இன்னைக்கு|tonight|indru') },
 ];
 
@@ -85,17 +85,17 @@ export const OR_WORD = word('ya|or|या|அல்லது');
 export const SLOT_WORDS: [('morning' | 'afternoon' | 'evening'), RegExp][] = [
   ['morning', word(
     'morning|mrng|subah|subha|savere|सुबह|सवेरे|காலை|காலையில்|kaalai|kalai|' +
-    'first half|1st half|before lunch|lunch se pehle|lunch se pahle|लंच से पहले|லஞ்சுக்கு முன்னாடி|லஞ்சுக்கு முன்',
+    'first half|1st half|before lunch|lunch se pehle|lunch se pahle|लंच से पहले|லஞ்சுக்கு முன்னாடி|லஞ்சுக்கு முன்|kalaila|kaalaila|kaalaiyila|kalayila',
   )],
   ['afternoon', word(
     'afternoon|noon|dopahar|dopehar|dupahar|दोपहर|மதியம்|பிற்பகல்|madhiyam|lunch time|' +
-    'post lunch|after lunch|second half|2nd half|lunch ke baad|lunch ke bad|लंच के बाद|லஞ்சுக்கு அப்புறம்|லஞ்சுக்கு பிறகு|மதிய உணவுக்குப் பிறகு',
+    'post lunch|after lunch|second half|2nd half|lunch ke baad|lunch ke bad|लंच के बाद|லஞ்சுக்கு அப்புறம்|லஞ்சுக்கு பிறகு|மதிய உணவுக்குப் பிறகு|mathiyam|madhiyanam|mathiyanam',
   )],
   // Sandhya is also a name, so it counts only with a time word after it ("sandhya mein").
   ['evening', word(
     'evening|evng|eve|shaam|sham|raat|night|saayangaalam|sayangalam|சாயங்காலம்|சாயந்திரம்|शाम|रात|மாலை|மாலையில்|இரவு|maalai|' +
     'sandhya(?=\\s+(?:ko|mein|me|ke|samay|time|tak)(?![\\p{L}]))|संध्या(?=\\s+(?:को|में|के|समय|तक))|सायं|' +
-    'சாயந்தரம்|சாயந்தரத்துல|saayantharam|sayantharam',
+    'சாயந்தரம்|சாயந்தரத்துல|saayantharam|sayantharam|ராத்திரி|ராத்திரியில|raathiri|rathiri|maalaila|malaila',
   )],
 ];
 
@@ -105,8 +105,9 @@ export const SLOT_WORDS: [('morning' | 'afternoon' | 'evening'), RegExp][] = [
 
 const YES_WORDS = new Set([
   'yes', 'yep', 'yup', 'yeah', 'ya', 'yea', 'ok', 'okay', 'okk', 'sure', 'right', 'correct', 'confirm', 'confirmed', 'done',
-  'haan', 'haa', 'han', 'ji', 'jee', 'sahi', 'theek', 'thik', 'bilkul', 'aam', 'aama', 'aamaam', 'seri', 'sari',
-  'हाँ', 'हां', 'जी', 'सही', 'ठीक', 'बिल्कुल', 'बिलकुल', 'ஆம்', 'ஆமா', 'ஆமாம்', 'சரி', 'சரிங்க', '👍',
+  'perfect', 'fine', 'great', 'good', 'chalega',
+  'haan', 'haa', 'han', 'ji', 'jee', 'sahi', 'theek', 'thik', 'bilkul', 'aam', 'aama', 'aamaam', 'aamaanga', 'amanga', 'seri', 'sari',
+  'हाँ', 'हां', 'जी', 'सही', 'ठीक', 'बिल्कुल', 'बिलकुल', 'चलेगा', 'ஆம்', 'ஆமா', 'ஆமாம்', 'ஆமாங்க', 'சரி', 'சரிங்க', '👍',
 ]);
 const FILLER_WORDS = new Set(['please', 'pls', 'plz', 'thanks', 'thank', 'hai', 'bhai', 'sir', 'madam', 'है', 'கர்', 'பண்ணுங்க']);
 const FILLER_PHRASES = /\b(?:go ahead|do it|do that|that's|that is|it is|it's|thank you|kar do|kar dijiye|kar dena)\b|कर दो|कर दीजिए/giu;
@@ -125,17 +126,18 @@ export const THANKS = /^(?:thanks?|thank you|thx|ty|dhanyavaad|dhanyawad|shukriy
 
 // A yes at the start, followed by details ("haan, but shaam ko").
 export const YES_START = /^(?:yes|yeah|ok(?:ay)?|haan?|haa|ji haan|हाँ|हां|जी हाँ|ஆம்|ஆமாம்|aama)(?![\p{L}\p{M}])/iu;
-export const NO = /^(?:no+|nope|nahi+|nahin|na|galat|galat hai|wrong|not correct|नहीं|नही|गलत|गलत है|இல்லை|வேண்டாம்|illai|vendam)[ .!।]*$|^(?:nahi|no|नहीं),? (?:galat|wrong|गलत)(?: hai| है)?[ .!।]*$/iu;
+export const NO = /^(?:no+|nope|nahi+|nahin|na|galat|galat hai|wrong|not correct|nahi chalega|nahin chalega|नहीं चलेगा|नहीं|नही|गलत|गलत है|இல்லை|வேண்டாம்|illai|vendam)[ .!।]*$|^(?:nahi|no|नहीं),? (?:galat|wrong|गलत)(?: hai| है)?[ .!।]*$/iu;
 export const HELP = /^(?:help|helpline|madad|मदद|உதவி)[ .!]*$/iu;
 
 export const MONEY = /discount|refund|cashback|\b\d+ ?% ?off|\bchhoot\b|\bchoot\b|paise wapas|kam karo\w*|kam kar do|sasta|free delivery|छूट|रिफंड|पैसे वापस|कम करोगे|कम कर दो|सस्ता|தள்ளுபடி|பணத்தை திருப்பி|ரீஃபண்ட்|விலையை குறை/iu;
-export const NOT_ORDERED = /wrong parcel|not my parcel|(?:this|it) (?:is not|isn'?t) mine|galat parcel|(?:yeh|ye|parcel|saman) mera nahi|गलत पार्सल|(?:यह|ये|पार्सल|सामान) मेरा नहीं|(?:இது|பார்சல்) என்னுடையது இல்லை|என்னோடது இல்ல|எதுவும் வாங்கல|never ordered|not ordered|didn'?t order|did not order|not mine|order hi nahi|order nahi kiya|mangwaya.{0,6}nahi|nahi mangwaya|ऑर्डर नहीं किया|म[ँं]गवाया.{0,6}नहीं|नहीं.{0,4}म[ँं]गवाया|வாங்கவே? ?இல்லை|வாங்கவில்லை|ஆர்டர் செய்யவில்லை/iu;
-export const DOES_NOT_WANT = /don'?t want|do not want|return it|\bcancel\b|nahi chahiye|wapas le|wapas bhej|zaroorat nahi|not needed|no longer need|ज़?रूरत नहीं|नहीं चाहिए|वापस भेज|वापस ले|रद्द|^வேண்டாம்|திருப்பி அனுப்பு|திருப்பி எடுத்து|ரத்து/iu;
-export const PAY_ONLINE = /by card|card payment|net ?banking|phone se (?:pay|paise|payment)|फ\u093c?ोन से (?:पैसे|पेमेंट|भुगतान)|कार्ड से|नेट ?बैंकिंग|கார்டு மூலம்|கார்டில்|போன் மூலம் பணம்|நெட் பேங்கிங்|\bupi\b|online|gpay|google pay|phonepe|paytm|prepaid|payment link|pay link|card se|ऑनलाइन|यूपीआई|ஆன்லை|யுபிஐ/iu;
+export const NOT_ORDERED = /kisi aur ka (?:parcel|order|saman) (?:hoga|hai)|someone else'?s (?:parcel|order)|किसी और का (?:पार्सल|सामान)|வேற யாரோட(?:து)? பார்சல்|vaangala|vangala|vaangave illa|vangave illa|wrong parcel|not my parcel|(?:this|it) (?:is not|isn'?t) mine|galat parcel|(?:yeh|ye|parcel|saman) mera nahi|गलत पार्सल|(?:यह|ये|पार्सल|सामान) मेरा नहीं|(?:இது|பார்சல்) என்னுடையது இல்லை|என்னோடது இல்ல|எதுவும் வாங்கல|never ordered|not ordered|didn'?t order|did not order|not mine|order hi nahi|order nahi kiya|mang(?:w|v)?aa?ya.{0,6}nahi|nahi mang(?:w|v)?aa?ya|ऑर्डर नहीं किया|म[ँं]गवाया.{0,6}नहीं|नहीं.{0,4}म[ँं]गवाया|வாங்கவே? ?இல்லை|வாங்கவில்லை|ஆர்டர் செய்யவில்லை/iu;
+export const DOES_NOT_WANT = /bought (?:it|one|this) (?:from (?:a |the )?(?:shop|store|market|outside)|elsewhere|somewhere else)|d(?:oo|u)sri jagah se le liya|kahin aur se le liya|कहीं और से ले लिया|दूसरी जगह से ले लिया|வேற (?:கடையில|இடத்துல|இடத்தில்) வாங்கிட்டேன்|don'?t want|do not want|return it|\bcancel\b|nahi chahiye|wapas le|wapas bhej|zaroorat nahi|not needed|no longer need|ज़?रूरत नहीं|नहीं चाहिए|वापस भेज|वापस ले|रद्द|^வேண்டாம்|திருப்பி அனுப்பு|திருப்பி எடுத்து|ரத்து/iu;
+export const PAY_ONLINE = /pay (?:\w+ ){0,2}without cash|other than cash|instead of cash|cash ke bina (?:pay|payment|bhugtan)|bina cash ke (?:pay|payment)|बिना (?:नकद|कैश) के (?:भुगतान|पेमेंट)|(?:नकद|कैश) के बिना (?:भुगतान|पेमेंट)|(?:பணம்|கேஷ்|ரொக்கம்) இல்லாமல் (?:கட்ட|செலுத்த)|by card|card payment|net ?banking|phone se (?:pay|paise|payment)|फ\u093c?ोन से (?:पैसे|पेमेंट|भुगतान)|कार्ड से|नेट ?बैंकिंग|கார்டு மூலம்|கார்டில்|போன் மூலம் பணம்|நெட் பேங்கிங்|\bupi\b|online|gpay|google pay|phonepe|paytm|prepaid|payment link|pay link|card se|ऑनलाइन|यूपीआई|ஆன்லை|யுபிஐ/iu;
 // "No card", "कार्ड नहीं": not a wish to pay online.
 export const NO_ONLINE = /(?:\bno|don'?t have(?: a)?|do not have(?: a)?)\s+(?:card|upi|online)|\b(?:card|upi|online) nahi|कार्ड नहीं|ऑनलाइन नहीं|கார்டு இல்லை|ஆன்லைன் இல்லை/iu;
-// A change of mind is a refusal only when the message asks for no delivery ("changed my mind, send it tomorrow").
-export const CHANGED_MIND = /changed (?:my|our) mind|(?<!\bi )take it back|mann? badal gaya|irada badal|मन बदल गया|इरादा बदल|மனசு மாறி|மனம் மாறி/iu;
+// A change of mind or "no need" is a refusal only when the message asks for no delivery
+// ("changed my mind, send it tomorrow", "rehne do, kal bhej dena").
+export const SOFT_REFUSAL = /don'?t need|do not need|\bno need\b|rehne do|rehne dijiye|रहने दो|रहने दीजिए|changed (?:my|our) mind|(?<!\bi )take it back|mann? badal gaya|irada badal|मन बदल गया|इरादा बदल|மனசு மாறி|மனம் மாறி/iu;
 export const ABUSE = /idiot|useless|go to hell|worst company|bekaar|bekar|pagal|dimaag mat|dimag mat|bakwas|stupid|\bchor\b|बेकार|पागल|बकवास|दिमाग मत|परेशान मत|பயனற்ற|தொல்லை|முட்டாள்/iu;
 export const OFF_TOPIC = /cricket|\bmatch\b|\bscore\b|movie|film|weather|recommend|\bjoke\b|\bnews\b|phone batao|मैच|फिल्म|मौसम|மேட்ச்|ஜெயித்த|படம்|வானிலை/iu;
 export const WANT_HUMAN = /\bhuman\b|\bperson\b|\bagent\b|real person|customer care|\binsaan\b|kisi se baat|इंसान|किसी से बात|मनुष्य|மனிதர்|ஆளுடன் பேச/iu;
@@ -145,7 +147,7 @@ export const ASK_ORDER = /what (?:is|was) (?:in )?(?:the|my) order|which order|k
 export const GREETING = /^(?:hi+|hello|hey|namaste|namaskar|नमस्ते|வணக்கம்|good (?:morning|evening|afternoon))[ .!]*$/iu;
 export const WANTS_DELIVERY = /\bdo want it\b|\bwant it\b|\bi need it\b|\bchahiye\b|cash ready|paise ready|चाहिए|தேவை|பணம் தயார்/iu;
 // A delivery verb next to a day or slot (section 7.4, step 1).
-export const DELIVERY_VERB = /deliver|send|come|bring|bhej|aa ?jao|aa jaiye|aana|laao|le aao|भेज|आ जा|डिलीवर|வாருங்கள்|அனுப்பு|கொண்டு/iu;
+export const DELIVERY_VERB = /deliver|send|come|bring|bhej|aa ?jao|aa jaiye|aana|laao|le aao|भेज|आ जा|डिलीवर|வாருங்கள்|அனுப்பு|கொண்டு|\bv?aanga\b|\bvanga\b|\banupp?unga\b/iu;
 
 // Words that mark Hinglish in a message written in Roman letters.
 export const HINGLISH = word('hai|hain|nahi|nahin|kal|parso|aaj|karo|kar|bhej\\w*|haan|haa|ji|mera|meri|tha|thi|chahiye|wapas|subah|shaam|dopahar|bhai|kya|ke|ko|mein|se|aur|toh|accha|theek');

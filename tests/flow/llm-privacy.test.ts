@@ -3,6 +3,7 @@
 // captured text is exactly the HTTP body that would leave the machine.
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { render } from '../../src/chat/templates.ts';
 import { createLlmClient } from '../../src/llm/client.ts';
 import { labelsFor } from '../../src/llm/providers/fake.ts';
 import { createSarvam } from '../../src/llm/providers/sarvam.ts';
@@ -173,7 +174,22 @@ describe('8.1 with Sarvam on, confirm_yes accepts a proposal only when it is a p
   });
 
   it.each([
+    ['Sarvam copies the day and slot and adds reschedule', { intents: ['confirm_yes', 'reschedule'], day: { ...none, type: 'offset', offset_days: 1 }, slot: 'morning' }],
+    ['Sarvam copies the day and an hour in the slot', { intents: ['confirm_yes', 'reschedule'], day: { ...none, type: 'offset', offset_days: 1 }, slot: 'morning', hour_from: 11 }],
+  ])('the same day and slot (%s): still a yes', async (_n, second) => {
+    const { w, chat } = await play(second);
+    try {
+      expect(chat.tms().next_attempt).toEqual({ date: '2026-12-24', slot: 'morning' });
+    } finally {
+      await w.end();
+    }
+  });
+
+  it.each([
     ['low confidence', { confidence: 'low' }],
+    ['the same day and slot, with low confidence', { intents: ['confirm_yes', 'reschedule'], day: { ...none, type: 'offset', offset_days: 1 }, slot: 'morning', confidence: 'low' }],
+    ['a refusal beside it', { intents: ['confirm_yes', 'refuse'], rto_reason: 'does_not_want' }],
+    ['a request for a person beside it', { intents: ['confirm_yes', 'want_human'] }],
     ['a different slot', { slot: 'evening' }],
     ['a day', { day: { ...none, type: 'offset', offset_days: 2 } }],
     ['an address', { address_present: true }],
@@ -181,6 +197,48 @@ describe('8.1 with Sarvam on, confirm_yes accepts a proposal only when it is a p
     const { w, chat } = await play(second);
     try {
       expect(chat.tms().timeline.some((t) => t.event === 'REATTEMPT_SCHEDULED')).toBe(false);
+    } finally {
+      await w.end();
+    }
+  });
+});
+
+describe('8.7 and 11.5 an opt-out only Sarvam found', () => {
+  const none = { type: 'none', offset_days: null, weekday: 'none', day_of_month: null, month: null };
+  async function play(labels: object) {
+    const content = JSON.stringify({
+      language: 'en', intents: ['opt_out'], day: none, slot: 'none', hour_from: null, hour_to: null,
+      rto_reason: 'none', address_present: false, confidence: 'high', ...labels,
+    });
+    const fetch = (async () => new Response(JSON.stringify({
+      choices: [{ message: { content, refusal: null }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 10 },
+    }), { status: 200 })) as typeof globalThis.fetch;
+    const client = createLlmClient({
+      provider: createSarvam({ apiKey: 'k', model: 'sarvam-105b-conversations', fetch }),
+      prices: { in: 10, cached: 0.25, out: 25 }, dailyCapInr: 10, timeoutMs: 6000,
+    });
+    const w = await makeWorld({ llm: client.read });
+    const chat = await w.chat({ name: NAME, phone: PHONE, language: 'en' }, 55_000);
+    const reply = await chat.say('enough of these pings, I am done');
+    return { w, chat, reply };
+  }
+
+  it('the only intent, high confidence: opted out, with the one confirmation', async () => {
+    const { w, chat, reply } = await play({});
+    try {
+      expect(chat.tms().opted_out).toBe(true);
+      expect(reply).toEqual([render('stop.done', 'en')]);
+      expect((await chat.conv()).state).toBe('opted_out');
+    } finally {
+      await w.end();
+    }
+  });
+
+  it('with a delivery request beside it: ask.stop_or_deliver, not opted out', async () => {
+    const { w, chat, reply } = await play({ intents: ['opt_out', 'reschedule'], day: { ...none, type: 'offset', offset_days: 1 }, slot: 'morning' });
+    try {
+      expect(chat.tms().opted_out).toBe(false);
+      expect(reply[0]).toMatch(/^To end these messages, reply STOP\. If you still want the parcel: /);
     } finally {
       await w.end();
     }

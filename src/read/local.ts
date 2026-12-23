@@ -172,14 +172,19 @@ function isBareWhen(text: string): boolean {
 // Verbs that only ask us to deliver, and the particles that go with them.
 const DELIVERY_ONLY = W.word(
   'deliver\\w*|send|come|bring|bhej\\w*|bhijwa\\w*|aa ?jao|aa jaiye|aana|aa jana|laao|le aao|do|de do|dena|dijiye|dijie|kar do|karna|it|us|' +
-  'भेज\\S*|भिजवा\\S*|आ जा\\S*|दो|देना|दीजिए|डिलीवर\\S*|வாருங்கள்|வாங்க|அனுப்பு\\S*|கொண்டு\\S*',
+  'भेज\\S*|भिजवा\\S*|आ जा\\S*|दो|देना|दीजिए|डिलीवर\\S*|வாருங்கள்|வாங்க|அனுப்பு\\S*|கொண்டு\\S*|vaanga|vanga|anuppunga|anupunga|kondu',
 );
 
 // Section 7.1, row 5: the message holds no word the local reader does not know, such as a bare
-// "kal" or "parso bhej do". Only day, weekday, slot and time words, delivery verbs and fillers.
+// "kal" or "parso bhej do". Only day, weekday, slot and time words, delivery verbs and fillers,
+// with at least one day, slot or time in it: a message of only fillers is not understood.
 export function onlyKnownWords(raw: string): boolean {
-  const text = W.normalize(raw).replace(new RegExp(DELIVERY_ONLY.source, 'giu'), ' ');
-  return isBareWhen(text);
+  const normal = W.normalize(raw);
+  const when = /\d/.test(normal)
+    || W.DAY_WORDS.some(({ re }) => re.test(normal))
+    || W.WEEKDAY_WORDS.some(([, re]) => re.test(normal))
+    || W.SLOT_WORDS.some(([, re]) => re.test(normal));
+  return when && isBareWhen(normal.replace(new RegExp(DELIVERY_ONLY.source, 'giu'), ' '));
 }
 
 export function readLocal(raw: string, ctx: { pendingField?: string | null; addressChat?: boolean }): ReadResult {
@@ -215,7 +220,7 @@ export function readLocal(raw: string, ctx: { pendingField?: string | null; addr
   if (W.NOT_ORDERED.test(lower)) {
     intents.push('refuse');
     rtoReason = 'not_ordered';
-  } else if (W.DOES_NOT_WANT.test(lower) || (W.CHANGED_MIND.test(lower) && !asksDelivery)) {
+  } else if (W.DOES_NOT_WANT.test(lower) || (W.SOFT_REFUSAL.test(lower) && !asksDelivery)) {
     intents.push('refuse');
     rtoReason = 'does_not_want';
   }

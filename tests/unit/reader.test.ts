@@ -115,6 +115,8 @@ describe('7.1 row 5: the local reader goes first', () => {
   });
 
   it.each([
+    ['only fillers', 'please sir'],
+    ['only fillers and a verb, with no day or time', 'bhej do please'],
     ['a detail is missing and a word is unknown', 'tmrw once the kids are back'],
     ['no intent found', 'deliver it where my sister lives'],
     ['two intents', 'haan bhai, but shaam ko'],
@@ -223,5 +225,30 @@ describe('7.1 row 6: merging the local result and Sarvam', () => {
       const m = mergeReads(local({ intents: ['ask_money'] }), sarvam({ intents: ['confirm_yes'] }));
       expect(m.intents).toEqual(['ask_money']);
     });
+  });
+});
+
+describe('8.7 and 11.5: an opt-out that only Sarvam found', () => {
+  it('opt_out as the only intent, high confidence: opt out', async () => {
+    const { llm } = spyLlm({ ...llmAnswer, intents: ['opt_out'], day: { type: 'none' }, slot: 'none' });
+    const r = await readMessage('enough of these pings, I am done', { customerNames: [] }, llm);
+    expect(r.stop).toBe('opt_out');
+    expect(r.route).toBe('llm');
+  });
+
+  it.each([
+    ['with a delivery request beside it', { intents: ['opt_out', 'reschedule'] as const, confidence: 'high' as const }],
+    ['with low confidence', { intents: ['opt_out'] as const, day: { type: 'none' as const }, slot: 'none' as const, confidence: 'low' as const }],
+    ['with another intent beside it', { intents: ['opt_out', 'abuse'] as const, day: { type: 'none' as const }, slot: 'none' as const, confidence: 'high' as const }],
+  ])('%s: ask, never opt out', async (_n, o) => {
+    const { llm } = spyLlm({ ...llmAnswer, ...o, intents: [...o.intents] });
+    const r = await readMessage('enough of these pings, I am done', { customerNames: [] }, llm);
+    expect(r.stop).toBe('ask');
+  });
+
+  it('no opt-out from Sarvam: nothing changes', async () => {
+    const { llm } = spyLlm();
+    const r = await readMessage('enough of these pings, I am done', { customerNames: [] }, llm);
+    expect(r.stop).toBe('none');
   });
 });

@@ -40,6 +40,7 @@ type Turn = {
 };
 
 const REQUEST = new Set(['reschedule', 'pay_online', 'refuse', 'fix_address', 'wants_delivery']);
+const DELIVERY = new Set(['reschedule', 'pay_online', 'fix_address', 'wants_delivery']);
 const MESSAGES_WORD = /\b(?:messages?|msgs?|sms|texts?)\b|मैसेज|संदेश|செய்தி|மெசேஜ்/iu;
 const PARCEL_WORD = /\b(?:parcel|order|delivery|package)\b|पार्सल|ऑर्डर|பார்சல்|ஆர்டர்/iu;
 const OUTCOME: Record<string, string> = { reattempt: 'reattempt', address: 'address_updated', prepaid: 'prepaid', rto: 'rto' };
@@ -259,8 +260,33 @@ export function createEngine(deps: EngineDeps) {
     return d;
   }
 
+  // Section 8.1: a new request while a confirmation is open replaces the proposal. A refusal drops
+  // the delivery goals and a delivery request drops the return; two wishes count as a contradiction
+  // only when both stand in the same message.
+  function replaceOpenGoals(t: Turn, d: q.Draft, r: ReadResult): q.Draft {
+    if (t.c.state !== 'confirming') return d;
+    const refuses = r.intents.includes('refuse');
+    const delivers = r.intents.some((x) => DELIVERY.has(x)) || r.address !== undefined;
+    if (refuses === delivers) return d;
+    const { contradiction: _c, rto_reason: _r, ...rest } = d;
+    const goals = (d.goals ?? []).filter((g) => (refuses ? g === 'rto' : g !== 'rto'));
+    return { ...rest, goals };
+  }
+
+  // Section 8.1: a yes whose day, slot and address are all those of the open proposal is a plain
+  // yes, even with reschedule beside it. From Sarvam only with high confidence. Any other value is a change.
+  function sameAsProposal(t: Turn, r: ReadResult): boolean {
+    const i = r.intents;
+    if (!i.includes('confirm_yes') || !i.every((x) => x === 'confirm_yes' || x === 'reschedule' || x === 'wants_delivery')) return false;
+    if (r.source === 'llm' && r.confidence !== 'high') return false;
+    const d = t.c.draft;
+    const m = mergeRead(d, r, now(), deps.closes).draft;
+    const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+    return (['date', 'slot', 'line1', 'landmark', 'pincode', 'goals'] as const).every((k) => same(m[k], d[k]));
+  }
+
   async function request(t: Turn, r: ReadResult, money: boolean): Promise<boolean> {
-    const merged = mergeRead(fromBooking(t), r, now(), deps.closes);
+    const merged = mergeRead(replaceOpenGoals(t, fromBooking(t), r), r, now(), deps.closes);
     const step = await nextStep(merged.draft, t.step, merged.badPincode);
     if (!step) return false;
     t.c.draft = merged.draft;
@@ -289,7 +315,7 @@ export function createEngine(deps: EngineDeps) {
 
     // A STOP "ask" (section 8.7): stop the messages, or the parcel?
     if (read.stop === 'ask') {
-      const delivery = r.day.type !== 'none' || r.slot !== 'none';
+      const delivery = r.day.type !== 'none' || r.slot !== 'none' || r.intents.some((x) => x === 'reschedule' || x === 'wants_delivery');
       if (delivery) {
         const merged = mergeRead(d, r, now(), deps.closes);
         const step = await nextStep(merged.draft, t.step);
@@ -350,7 +376,7 @@ export function createEngine(deps: EngineDeps) {
     }
 
     if (t.c.state === 'confirming') {
-      if (plainYes) return acceptAndWrite(t);
+      if (plainYes || sameAsProposal(t, r)) return acceptAndWrite(t);
       if (plainNo) {
         await q.closeOpenProposal(db, t.c.id, 'declined');
         if (d.dayNote === 'too_far') return handoff(t, 'other');
@@ -514,7 +540,7 @@ export function createEngine(deps: EngineDeps) {
       });
       const t: Turn = { c: { ...c, draft: { ...c.draft }, reply_language: lang }, lang, out: [], opts, messageId: msg.id, step: stepContext(c, lang) };
 
-      if (read.stop === 'opt_out') return { messages: await optOut(t, 'stop rules') };
+      if (read.stop === 'opt_out') return { messages: await optOut(t, read.route === 'llm' ? 'llm opt_out' : 'stop rules') };
       // Human mode: only a clear STOP acts (section 3.2, step 4).
       if (c.mode === 'human') return { messages: [] };
 

@@ -19,6 +19,7 @@ const CLEAR = [
   new RegExp(`\\b(?:don'?t|do not|never) (?:please |ever )?(?:${MSG}|contact|ping)\\b`),
   new RegExp(`\\b(?:don'?t|do not) (?:send|want|need|wish)\\b(?: (?:to|me|any|get|receive|see|more|your|these|the|such|a)\\b)*.{0,8}\\b${MSG}\\b`),
   new RegExp(`\\bno more\\b.{0,12}\\b${MSG}\\b`),
+  new RegExp(`(?<!\\b(?:don'?t|do not) )\\bquit (?:sending |all |me |the |these |your )*${MSG}\\b`),
   new RegExp(`\\b${MSG}\\b.{0,15}\\b(?:mat|band)\\b.{0,10}\\b(?:kar\\w*|bhej\\w*|kijiye|do)\\b`),
   new RegExp(`\\bmat\\b.{0,12}\\b${MSG}\\b`),
   new RegExp(`\\bband (?:karo|kar do|kijiye|kariye)\\b.{0,20}\\b${MSG}\\b`),

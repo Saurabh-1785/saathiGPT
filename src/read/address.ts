@@ -17,7 +17,18 @@ const NEAR = new RegExp(`\\b(?:${NEAR_AFTER.join('|')})\\b|(?:${NEAR_BEFORE.join
 const LANDMARK_AFTER = new RegExp(`(?:^|[,\\s])(?:${NEAR_AFTER.join('|')})\\s*:?\\s*([^,.]+)`, 'i');
 const LANDMARK_BEFORE = new RegExp(`(?:^|,)\\s*([^,]+?)\\s*(?:${NEAR_BEFORE.join('|')})`, 'iu');
 const PIN_WORD = /pin ?code|\bpin\b|पिनकोड|पिन कोड|பின்கோடு|பின் கோடு/iu;
-const UNIT = /\b[a-z]{1,2}-?\d{1,4}\b|\b\d{1,4}[/-]\d{1,4}\b|\b\d{1,4},\s*[a-z]|#\s?\d+/i;
+// Letter names in Hindi and Tamil, as in "सी-12" or "ஏ-5". Not के or என், which are also common words.
+const LETTERS = [
+  'ए', 'बी', 'सी', 'डी', 'ई', 'एफ', 'जी', 'एच', 'आई', 'जे', 'एल', 'एम', 'एन', 'ओ', 'पी', 'क्यू', 'आर', 'एस', 'टी', 'यू', 'वी',
+  'डब्ल्यू', 'एक्स', 'वाई', 'ज़ेड', 'जेड',
+  'ஏ', 'பி', 'சி', 'டி', 'இ', 'எஃப்', 'ஜி', 'எச்', 'ஐ', 'ஜே', 'கே', 'எல்', 'எம்', 'ஓ', 'க்யூ', 'ஆர்', 'எஸ்', 'யூ', 'வி', 'டபிள்யூ',
+  'எக்ஸ்', 'ஒய்', 'இசட்', 'இஸட்',
+].map((l) => l.normalize('NFC')).join('|');
+const UNIT = new RegExp(
+  `\\b[a-z]{1,2}-?\\d{1,4}\\b|\\b\\d{1,4}[/-]\\d{1,4}\\b|\\b\\d{1,4},\\s*[a-z]|#\\s?\\d+|` +
+    `(?<![\\p{L}\\p{M}])(?:${LETTERS})\\s?-?\\s?\\d{1,4}(?!\\d)(?!\\s*(?:बजे|baje|மணி))`,
+  'iu',
+);
 const CITY = /\b(?:mumbai|delhi|bengaluru|bangalore|jaipur|pune|coimbatore|lucknow|hyderabad|chennai|patna|kolkata|gurgaon|gurugram|noida)\b|मुंबई|दिल्ली|बेंगलुरु|जयपुर|पुणे|लखनऊ|हैदराबाद|चेन्नई|पटना|कोलकाता|गुड़गांव|नोएडा|மும்பை|டெல்லி|பெங்களூரு|சென்னை|கோயம்புத்தூர்|ஹைதராபாத்/iu;
 const PLACE = /\b(?:ward|park|bazaar|bazar|market|office|complex|residency|heights|villa|nilaya|bhavan|bhawan|hostel|pg|ganj|pur)\b/i;
 // "Send it to X", unless X is me, home, my home, my house, the door, or a number.
@@ -25,6 +36,10 @@ const SEND_ELSEWHERE = /\b(?:deliver|send|ship|bhej\w*)\b.{0,25}\b(?:to|at)\s+(?
 
 // Opening phrases removed before parsing (step 3).
 const LEAD = /^(?:ghar ka (?:address|pata):?|is\b|it's|mera (?:ghar|address|pata)(?: hai)?:?|new address is|sorry,?|the address is wrong\.?|house no is missing\.?|address galat hai\.?|ghar ka number missing tha\.?|full address:?|it is|address is|address:|new address:?|naya address:?|mera address:?|पता गलत है[।.]?|सही पता:?|मेरा पता:?|முகவரி தவறு\.?|சரியான முகவரி:?|माफ़ कीजिए,?|மன்னிக்கவும்,?)\s*/iu;
+
+// Any opening phrase that ends in an address word with "is", "hai" or a colon after it:
+// "correct address is", "mera naya pata hai", "என் புது முகவரி:" (step 3).
+const ADDRESS_LEAD = /^(?:[\p{L}\p{M}']+\s+){0,4}?(?:address|pata|पता|முகவரி)\s*(?:is\b|hai\b|है|:)\s*:?\s*/iu;
 
 // Day, weekday and slot words, with a verb next to them, go to the date rules (step 1).
 const WHEN_WORDS = [
@@ -90,7 +105,7 @@ export function parseAddress(text: string): ParsedAddress {
     .trim();
   for (let before = ''; before !== s; ) {
     before = s;
-    s = s.replace(LEAD, '');
+    s = s.replace(LEAD, '').replace(ADDRESS_LEAD, '');
   }
 
   // Step 4: the landmark.

@@ -441,3 +441,47 @@ describe('15.6 a confirmed change of a booking (holdout XE14)', () => {
     expect(yes!.n).toBe(2);
   });
 });
+
+describe('8.1 a yes with the same details is a yes', () => {
+  it('"haan kal subah" to a proposal for tomorrow morning books it', async () => {
+    const c = await w.chat({ language: null });
+    await c.say('kal subah');
+    expect((await c.conv()).state).toBe('confirming');
+    await c.say('haan kal subah');
+    expect(c.tms().next_attempt).toEqual({ date: '2026-12-24', slot: 'morning' });
+  });
+
+  it('"haan, kal shaam" is a change: asked again, nothing booked', async () => {
+    const c = await w.chat({ language: null });
+    await c.say('kal subah');
+    await c.say('haan, kal shaam');
+    expect(bookings(c)).toHaveLength(0);
+    expect((await c.proposal())?.actions).toEqual([expect.objectContaining({ kind: 'reattempt', body: expect.objectContaining({ date: '2026-12-24', slot: 'evening' }) })]);
+  });
+});
+
+describe('8.1 a new request while a confirmation is open replaces it', () => {
+  it('after confirm.rto, "actually no, keep it, bring it saturday morning" drops the return', async () => {
+    const c = await w.chat({ reason: 'CUSTOMER_REFUSED', language: 'en', remark: 'Refused at door' });
+    await c.say('cancel');
+    expect((await c.proposal())?.actions.map((a) => a.kind)).toEqual(['rto']);
+    await c.say('actually no, keep it. bring it saturday morning');
+    expect((await c.proposal())?.actions.map((a) => a.kind)).toEqual(['reattempt']);
+    await c.say('yes');
+    expect(c.tms().status).toBe('REATTEMPT_SCHEDULED');
+    expect(c.tms().next_attempt).toEqual({ date: '2026-12-26', slot: 'morning' });
+  });
+
+  it('after a re-attempt proposal, a refusal replaces it', async () => {
+    const c = await w.chat({ language: 'en' });
+    await c.say('tomorrow morning');
+    await c.say("cancel it, I don't want it");
+    expect((await c.proposal())?.actions.map((a) => a.kind)).toEqual(['rto']);
+    expect(bookings(c)).toHaveLength(0);
+  });
+
+  it('two wishes in the same message are still a contradiction', async () => {
+    const c = await w.chat({ language: 'en' });
+    expect(await c.say('cancel it but bring it tomorrow morning')).toEqual([render('ask.after_no', 'en')]);
+  });
+});
