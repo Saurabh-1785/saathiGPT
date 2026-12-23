@@ -191,12 +191,13 @@ export type OutboxRow = WriteRow & {
   proposal_id: string | null;
   awb: string;
   first_sent_at: Date | null;
+  last_error: string | null;
 };
 
 export async function getWrite(db: Db, writeId: string): Promise<OutboxRow | undefined> {
   const [row] = await db<OutboxRow>`
     select w.id, w.tenant_id, w.shipment_id, w.conversation_id, w.proposal_id, w.kind, w.step, w.body, w.status,
-      w.attempts, w.first_sent_at, s.awb
+      w.attempts, w.first_sent_at, w.last_error, s.awb
     from tms_writes w join shipments s on s.id = w.shipment_id
     where w.id = ${writeId}`;
   return row;
@@ -325,6 +326,218 @@ export async function saveOptOutForShipment(db: Db, shipmentId: string, conversa
 
 export async function setTenantKeyStatus(db: Db, tenantId: string, status: 'ok' | 'rejected'): Promise<void> {
   await db`update tenants set key_status = ${status} where id = ${tenantId}`;
+}
+
+// ---------- intake ----------
+
+export async function upsertBrandByName(db: Db, b: { key: string; name: string; autoContact: boolean }): Promise<string> {
+  const [row] = await db<{ key: string }>`
+    insert into brands (key, name, auto_contact) values (${b.key}, ${b.name}, ${b.autoContact})
+    on conflict (name) do update set name = excluded.name
+    returning key`;
+  return row!.key;
+}
+
+// One shipment per AWB and tenant. A later NDR for the same AWB keeps the row.
+export async function upsertShipment(
+  db: Db,
+  s: Parameters<typeof insertShipment>[1],
+): Promise<string> {
+  const [row] = await db<{ id: string }>`
+    insert into shipments (tenant_id, awb, brand_key, customer_name, phone_enc, phone_hash, phone_masked,
+      preferred_language, line1, landmark, city, pincode, item_name, cod_amount, payment_mode)
+    values (${s.tenantId}, ${s.awb}, ${s.brandKey}, ${s.customerName}, ${s.phoneEnc ?? null}, ${s.phoneHash ?? null},
+      ${s.phoneMasked ?? null}, ${s.preferredLanguage ?? null}, ${s.line1}, ${s.landmark ?? null}, ${s.city},
+      ${s.pincode}, ${s.itemName ?? null}, ${s.codAmount ?? null}, ${s.paymentMode ?? 'COD'})
+    on conflict (tenant_id, awb) do update set updated_at = now()
+    returning id`;
+  return row!.id;
+}
+
+export async function findNdrId(db: Db, tenantId: string, ndrId: string): Promise<string | undefined> {
+  const [row] = await db<{ id: string }>`select id from ndrs where tenant_id = ${tenantId} and ndr_id = ${ndrId}`;
+  return row?.id;
+}
+
+// ---------- conversations ----------
+
+export type Draft = {
+  goals?: ('reattempt' | 'address' | 'prepaid' | 'rto')[];
+  date?: string;
+  slot?: 'morning' | 'afternoon' | 'evening';
+  dayNote?: 'too_far' | 'sunday' | 'today_gone';
+  line1?: string;
+  landmark?: string;
+  pincode?: string;
+  rejected_pincodes?: string[];
+  pin_failures?: Record<string, number>;
+  rto_reason?: 'not_ordered' | 'does_not_want' | 'other';
+  asked?: string[];
+  question?: string; // the open question, as last sent
+  plain_yes?: number; // plain "yes" answers while collecting
+  stop_asked?: 'cancel' | 'deliver';
+  contradiction?: boolean;
+  handoff_notice?: boolean;
+};
+
+export type ChatContext = {
+  id: string;
+  tenant_id: string;
+  shipment_id: string;
+  ndr_id: string;
+  source: 'live' | 'eval' | 'demo';
+  state: string;
+  mode: 'agent' | 'human';
+  reply_language: string;
+  pending_field: string | null;
+  draft: Draft;
+  outcome: string | null;
+  close_reason: string | null;
+  handoff_reason: string | null;
+  unclear_count: number;
+  reminder_count: number;
+  resolved_at: Date | null;
+  awb: string;
+  customer_name: string;
+  phone_hash: string | null;
+  city: string;
+  item_name: string | null;
+  cod_amount: number | null;
+  booked_date: string | null;
+  booked_slot: string | null;
+  preferred_language: string | null;
+  reason_code: string;
+  courier_remark: string | null;
+  brand_name: string;
+  tone: 'friendly' | 'formal';
+  allowed_actions: string[];
+  languages: string[];
+  remind_after_min: number;
+  handoff_after_min: number;
+};
+
+export async function chatContext(db: Db, conversationId: string): Promise<ChatContext | undefined> {
+  const [row] = await db<ChatContext>`
+    select c.id, c.tenant_id, c.shipment_id, c.ndr_id, c.source, c.state, c.mode, c.reply_language, c.pending_field,
+      c.draft, c.outcome, c.close_reason, c.handoff_reason, c.unclear_count::int as unclear_count,
+      c.reminder_count::int as reminder_count, c.resolved_at,
+      s.awb, s.customer_name, s.phone_hash, s.city, s.item_name, s.cod_amount, s.booked_date::text as booked_date,
+      s.booked_slot, s.preferred_language, n.reason_code, n.courier_remark,
+      b.name as brand_name, b.tone, b.allowed_actions, b.languages, b.remind_after_min, b.handoff_after_min
+    from conversations c
+    join shipments s on s.id = c.shipment_id
+    join ndrs n on n.id = c.ndr_id
+    join brands b on b.key = s.brand_key
+    where c.id = ${conversationId}`;
+  return row;
+}
+
+// Writes the fields the engine changes. Only the engine calls this (rule: only engine.ts changes state).
+export async function saveConversation(
+  db: Db,
+  c: Pick<ChatContext, 'id' | 'state' | 'reply_language' | 'pending_field' | 'draft' | 'outcome' | 'close_reason' | 'handoff_reason' | 'unclear_count' | 'resolved_at'> & {
+    nextAction: 'remind' | 'handoff' | 'settle' | null;
+    nextActionAt: Date | null;
+  },
+): Promise<void> {
+  await db`
+    update conversations set state = ${c.state}, reply_language = ${c.reply_language}, pending_field = ${c.pending_field},
+      draft = ${json(c.draft)}::text::jsonb, outcome = ${c.outcome}, close_reason = ${c.close_reason},
+      handoff_reason = ${c.handoff_reason}, unclear_count = ${c.unclear_count}, resolved_at = ${c.resolved_at},
+      next_action = ${c.nextAction}, next_action_at = ${c.nextActionAt}, updated_at = now()
+    where id = ${c.id}`;
+}
+
+export async function noteCustomerMessage(db: Db, conversationId: string): Promise<void> {
+  await db`update conversations set last_customer_at = now() where id = ${conversationId}`;
+}
+
+export async function createConversation(
+  db: Db,
+  c: {
+    tenantId: string; shipmentId: string; ndrId: string; source: 'live' | 'eval' | 'demo'; chatToken: string;
+    state: string; replyLanguage: string; pendingField: string | null; nextAction: 'remind' | null; nextActionAt: Date | null;
+  },
+): Promise<string> {
+  const [row] = await db<{ id: string }>`
+    insert into conversations (tenant_id, shipment_id, ndr_id, source, chat_token, state, reply_language, pending_field,
+      next_action, next_action_at, first_message_at)
+    values (${c.tenantId}, ${c.shipmentId}, ${c.ndrId}, ${c.source}, ${c.chatToken}, ${c.state}, ${c.replyLanguage},
+      ${c.pendingField}, ${c.nextAction}, ${c.nextActionAt}, now())
+    returning id`;
+  return row!.id;
+}
+
+export async function shipmentForStart(db: Db, shipmentId: string, ndrId: string) {
+  const [row] = await db<{
+    tenant_id: string; customer_name: string; phone_hash: string | null; city: string; item_name: string | null;
+    cod_amount: number | null; preferred_language: 'en' | 'hi' | 'ta' | null; reason_code: string; courier_remark: string | null;
+    brand_name: string; tone: 'friendly' | 'formal'; languages: string[]; remind_after_min: number;
+  }>`
+    select s.tenant_id, s.customer_name, s.phone_hash, s.city, s.item_name, s.cod_amount, s.preferred_language,
+      n.reason_code, n.courier_remark, b.name as brand_name, b.tone, b.languages, b.remind_after_min
+    from shipments s join ndrs n on n.id = ${ndrId} join brands b on b.key = s.brand_key
+    where s.id = ${shipmentId}`;
+  return row;
+}
+
+// ---------- proposals ----------
+
+export async function openProposal(db: Db, conversationId: string) {
+  const [row] = await db<{ id: string; actions: Action[]; confirm_text: string }>`
+    select id, actions, confirm_text from proposals where conversation_id = ${conversationId} and status = 'open'`;
+  return row;
+}
+
+export async function closeOpenProposal(db: Db, conversationId: string, status: 'replaced' | 'declined'): Promise<void> {
+  await db`update proposals set status = ${status}, decided_at = now() where conversation_id = ${conversationId} and status = 'open'`;
+}
+
+// ---------- opt-outs ----------
+
+export async function isOptedOut(db: Db, tenantId: string, phoneHash: string | null): Promise<boolean> {
+  if (!phoneHash) return false;
+  const rows = await db`select 1 from opt_outs where tenant_id = ${tenantId} and phone_hash = ${phoneHash}`;
+  return rows.length > 0;
+}
+
+// Section 3.6, step 2, in the caller's transaction. Returns the opt_out writes to send.
+export async function saveOptOut(
+  db: Db,
+  o: { tenantId: string; shipmentId: string; conversationId: string; phoneHash: string | null },
+): Promise<string[]> {
+  if (o.phoneHash) {
+    await db`insert into opt_outs (tenant_id, phone_hash, conversation_id) values (${o.tenantId}, ${o.phoneHash}, ${o.conversationId})
+      on conflict (tenant_id, phone_hash) do nothing`;
+  }
+  await db`update proposals set status = 'replaced', decided_at = now()
+    where status = 'open' and conversation_id in (
+      select c.id from conversations c join shipments s on s.id = c.shipment_id
+      where c.id = ${o.conversationId} or (${o.phoneHash}::text is not null and s.tenant_id = ${o.tenantId} and s.phone_hash = ${o.phoneHash}))`;
+  await db`update conversations c set state = 'opted_out', next_action = null, next_action_at = null, pending_field = null, updated_at = now()
+    from shipments s
+    where s.id = c.shipment_id and c.state not in ('opted_out')
+      and (c.id = ${o.conversationId} or (${o.phoneHash}::text is not null and s.tenant_id = ${o.tenantId} and s.phone_hash = ${o.phoneHash}))
+      and (c.id = ${o.conversationId} or c.state not in ('resolved', 'closed'))`;
+  const rows = await db<{ id: string }>`
+    insert into tms_writes (tenant_id, shipment_id, conversation_id, kind, body, body_hash)
+    select s.tenant_id, s.id, ${o.conversationId}::uuid, 'opt_out', '{}'::jsonb, ${bodyHash({})}
+    from shipments s
+    where s.id = ${o.shipmentId} or (${o.phoneHash}::text is not null and s.tenant_id = ${o.tenantId} and s.phone_hash = ${o.phoneHash})
+    on conflict do nothing
+    returning id`;
+  return rows.map((r) => r.id);
+}
+
+// ---------- pincode cache: "served" answers only ----------
+
+export async function isPincodeServed(db: Db, pincode: string): Promise<boolean> {
+  const rows = await db`select 1 from pincode_cache where pincode = ${pincode}`;
+  return rows.length > 0;
+}
+
+export async function savePincodeServed(db: Db, pincode: string): Promise<void> {
+  await db`insert into pincode_cache (pincode) values (${pincode}) on conflict (pincode) do update set checked_at = now()`;
 }
 
 // ---------- the timeline ----------

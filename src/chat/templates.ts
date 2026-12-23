@@ -16,7 +16,7 @@ export type Vars = Record<string, string>;
 const FILLED = new Set(['name', 'brand', 'item', 'line1', 'landmark', 'city']);
 
 export function placeholders(text: string): string[] {
-  return [...new Set([...text.matchAll(/\{([a-z_]+)\}/g)].map((m) => m[1]!))].sort();
+  return [...new Set([...text.matchAll(/\{([a-z0-9_]+)\}/g)].map((m) => m[1]!))].sort();
 }
 
 // Brand tone `formal` changes only the greeting (section 6.2).
@@ -34,7 +34,7 @@ function dropEmptyLandmark(text: string, vars: Vars): string {
 }
 
 function fill(text: string, vars: Vars): string {
-  return text.replace(/\{([a-z_]+)\}/g, (_m, name: string) => {
+  return text.replace(/\{([a-z0-9_]+)\}/g, (_m, name: string) => {
     const value = vars[name];
     if (value === undefined) throw new Error(`template variable {${name}} is missing`);
     return FILLED.has(name) ? cleanFilledValue(value) : value;
@@ -42,7 +42,8 @@ function fill(text: string, vars: Vars): string {
 }
 
 export function render(key: TemplateKey, lang: Lang, vars: Vars = {}, tone: Tone = 'friendly'): string {
-  return fill(dropEmptyLandmark(greet(TEXT[key][lang], lang, tone), vars), vars);
+  // {lines} puts each action on its own line; no spaces around the line breaks.
+  return fill(dropEmptyLandmark(greet(TEXT[key][lang], lang, tone), vars), vars).replace(/ *\n */g, '\n');
 }
 
 export function renderLine(line: keyof typeof MULTI_LINE, lang: Lang, vars: Vars): string {

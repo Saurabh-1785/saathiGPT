@@ -1,0 +1,224 @@
+// From what the customer said to the next question or proposal (sections 6.3 to 6.5, 8.1 to 8.5).
+import { addDays, istDate, weekday } from '../clock.ts';
+import type { Action, Draft } from '../db/queries.ts';
+import type { ReadResult } from '../read/reader.ts';
+import { allowsAction, type Action as BrandAction } from '../rules/brand.ts';
+import { isSlotOpen, planBooking, type Plan, slotFromTime, type Slot, type SlotCloses, validDays } from '../rules/dates.ts';
+import { checkPincode, missingAddressParts, pinFailureAction } from '../rules/pincode.ts';
+import { formatDay, type Lang, partsText, render, renderLine, slotName, type TemplateKey, type Tone, type Vars } from './templates.ts';
+
+export type Goal = 'reattempt' | 'address' | 'prepaid' | 'rto';
+const ORDER: Goal[] = ['address', 'prepaid', 'reattempt'];
+
+export type StepContext = {
+  lang: Lang;
+  tone: Tone;
+  at: Date;
+  closes: SlotCloses;
+  city: string;
+  cod: number | null;
+  allowed: string[];
+  // GET /v1/pincodes through a cache of served answers; 'unknown' when the TMS cannot answer.
+  served: (pincode: string) => Promise<boolean | 'unknown'>;
+};
+
+export type Step =
+  | { kind: 'ask'; key: string; text: string; pending: string | null; hasAddress?: boolean }
+  | { kind: 'confirm'; key: string; text: string; actions: Action[]; hasAddress?: boolean }
+  | { kind: 'handoff'; reason: 'pincode_city' | 'pincode_unserviceable' | 'unclear' | 'other' };
+
+const RTO_REASON = { not_ordered: 'Customer says not ordered', does_not_want: 'Customer does not want it', other: 'Customer refused, other reason' };
+const NOTE = 'Booked by customer on chat';
+
+function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+// Merges new details into the draft. A new value replaces an old one; a missing one never erases it.
+export function mergeRead(draft: Draft, r: ReadResult, at: Date, closes: SlotCloses): { draft: Draft; badPincode?: string } {
+  const d: Draft = structuredClone(draft);
+  const goals = new Set<Goal>(d.goals ?? []);
+  const i = r.intents;
+
+  if (i.includes('refuse')) {
+    goals.add('rto');
+    d.rto_reason = r.rtoReason === 'none' ? 'other' : r.rtoReason;
+  }
+  if (i.includes('pay_online')) goals.add('prepaid');
+  const a = r.address;
+  if (a && (a.line1 || a.landmark !== undefined || a.pincode)) {
+    goals.add('address');
+    if (a.line1) d.line1 = a.line1;
+    if (a.landmark !== undefined) d.landmark = a.landmark;
+    if (a.pincode) d.pincode = a.pincode;
+  }
+
+  const slot = slotFromTime({ slot: r.slot, hourFrom: r.hourFrom, hourTo: r.hourTo });
+  const hasDay = r.day.type !== 'none';
+  if (hasDay || (slot && slot !== 'unclear') || i.includes('reschedule') || i.includes('wants_delivery')) goals.add('reattempt');
+
+  if (hasDay) {
+    const plan = planBooking(r.day, { slot: slot === 'unclear' || slot === null ? (d.slot ?? 'none') : slot }, at, closes);
+    applyPlan(d, plan);
+  } else if (slot && slot !== 'unclear' && slot !== 'any') {
+    d.slot = slot;
+  }
+  d.goals = ORDER.filter((g) => goals.has(g)).concat(goals.has('rto') ? ['rto'] : []);
+  return { draft: d, ...(a?.badPincode ? { badPincode: a.badPincode } : {}) };
+}
+
+function applyPlan(d: Draft, plan: Plan): void {
+  if (plan.template === 'ask.day' || plan.template === 'ask.day_slot') return;
+  d.date = plan.date;
+  if (plan.template === 'ask.slot') {
+    if (plan.note) d.dayNote = plan.note;
+    else delete d.dayNote;
+    return;
+  }
+  d.slot = plan.slot;
+  const notes: Partial<Record<Plan['template'], Draft['dayNote']>> = { 'confirm.too_far': 'too_far', 'confirm.sunday': 'sunday' };
+  if (notes[plan.template]) d.dayNote = notes[plan.template];
+  else delete d.dayNote;
+}
+
+// The re-attempt part: what to ask, or the confirmation template and its date and slot.
+function bookingStep(d: Draft, ctx: StepContext): { ask: { key: string; text: string; pending: string } } | { key: TemplateKey; date: string; slot: Slot } {
+  const today = istDate(ctx.at);
+  const day = d.date ? { type: 'offset' as const, offsetDays: daysBetween(today, d.date) } : { type: 'none' as const };
+  const plan = planBooking(day, { slot: d.slot ?? 'none' }, ctx.at, ctx.closes);
+  const dayText = (date: string) => formatDay(date, today, ctx.lang);
+  switch (plan.template) {
+    case 'ask.day_slot':
+      return { ask: { key: 'ask.day_slot', text: render('ask.day_slot', ctx.lang), pending: 'day_slot' } };
+    case 'ask.day':
+      return { ask: { key: 'ask.day', text: render('ask.day', ctx.lang, { slot: slotName(plan.slot, ctx.lang) }), pending: 'day' } };
+    case 'ask.slot': {
+      const note = plan.note ?? d.dayNote;
+      const key = note === 'too_far' ? 'ask.slot_too_far' : note === 'sunday' ? 'ask.slot_sunday' : note === 'today_gone' ? 'ask.slot_today_gone' : 'ask.slot';
+      return { ask: { key, text: render(key, ctx.lang, { day: dayText(plan.date) }), pending: 'slot' } };
+    }
+    default: {
+      // A day the rules changed earlier keeps its reason in the confirmation.
+      const key: TemplateKey =
+        plan.template === 'confirm.reattempt' && d.dayNote === 'too_far' ? 'confirm.too_far'
+        : plan.template === 'confirm.reattempt' && d.dayNote === 'sunday' ? 'confirm.sunday'
+        : plan.template;
+      return { key, date: plan.date, slot: plan.slot };
+    }
+  }
+}
+
+function addressVars(d: Draft, ctx: StepContext): Vars {
+  return { line1: d.line1 ?? '', landmark: d.landmark ?? '', city: ctx.city, pincode: d.pincode ?? '' };
+}
+
+// The address part: undefined when it is ready, otherwise a question or a hand-off.
+async function addressStep(d: Draft, ctx: StepContext): Promise<Step | undefined> {
+  if (d.pincode) {
+    const served = await ctx.served(d.pincode);
+    const check = checkPincode(d.pincode, ctx.city, served);
+    if (check === 'pin.other_city' || check === 'pin.not_served' || check === 'pin.wrong_length') {
+      const pincode = d.pincode;
+      const failures = (d.pin_failures ??= {});
+      const action = pinFailureAction(check, failures[check] ?? 0);
+      failures[check] = (failures[check] ?? 0) + 1;
+      (d.rejected_pincodes ??= []).push(pincode);
+      delete d.pincode;
+      if (action.action === 'handoff') return { kind: 'handoff', reason: action.reason };
+      return { kind: 'ask', key: check, text: render(check, ctx.lang, { pincode, city: ctx.city }), pending: 'pincode' };
+    }
+  }
+  const missing = missingAddressParts(d);
+  if (missing.length === 0) return undefined;
+  if (missing.length === 3) return { kind: 'ask', key: 'ask.address', text: render('ask.address', ctx.lang), pending: 'address' };
+  const pending = missing.length === 1 ? missing[0]! : 'address';
+  return { kind: 'ask', key: 'ask.missing_address_parts', text: render('ask.missing_address_parts', ctx.lang, { parts: partsText(missing, ctx.lang) }), pending };
+}
+
+export function bookingBody(date: string, slot: Slot): Record<string, unknown> {
+  return { date, slot, note: NOTE };
+}
+
+export function actionLine(action: Action, ctx: StepContext): string {
+  const today = istDate(ctx.at);
+  const b = action.body as Record<string, string>;
+  if (action.kind === 'address') return renderLine('address', ctx.lang, { line1: b.line1!, landmark: b.landmark ?? '', city: b.city!, pincode: b.pincode! });
+  if (action.kind === 'prepaid') return renderLine('prepaid', ctx.lang, { cod: String(ctx.cod ?? '') });
+  return renderLine('reattempt', ctx.lang, { day: formatDay(b.date!, today, ctx.lang), slot: slotName(b.slot as Slot, ctx.lang) });
+}
+
+// What to send next for the goals in the draft.
+export async function nextStep(d: Draft, ctx: StepContext, badPincode?: string): Promise<Step | null> {
+  const goals = (d.goals ?? []) as Goal[];
+  if (goals.length === 0) return null;
+  for (const g of goals) if (!allowsAction({ allowedActions: ctx.allowed as BrandAction[] }, g)) return { kind: 'handoff', reason: 'other' };
+
+  if (goals.includes('rto')) {
+    if (goals.length > 1) {
+      if (d.contradiction) return { kind: 'handoff', reason: 'unclear' };
+      d.contradiction = true;
+      return { kind: 'ask', key: 'ask.after_no', text: render('ask.after_no', ctx.lang), pending: 'intent' };
+    }
+    const action: Action = { kind: 'rto', body: { reason: RTO_REASON[d.rto_reason ?? 'other'] } };
+    return { kind: 'confirm', key: 'confirm.rto', text: render('confirm.rto', ctx.lang), actions: [action] };
+  }
+
+  if (badPincode) {
+    return { kind: 'ask', key: 'pin.wrong_length', text: render('pin.wrong_length', ctx.lang, { pincode: badPincode }), pending: 'pincode' };
+  }
+
+  const actions: Action[] = [];
+  if (goals.includes('address')) {
+    const step = await addressStep(d, ctx);
+    if (step) return step;
+    const v = addressVars(d, ctx);
+    actions.push({ kind: 'address', body: { line1: v.line1, landmark: v.landmark, city: v.city, pincode: v.pincode } });
+  }
+  if (goals.includes('prepaid')) actions.push({ kind: 'prepaid', body: { mode: 'prepaid' } });
+
+  let booking: { key: TemplateKey; date: string; slot: Slot } | undefined;
+  if (goals.includes('reattempt')) {
+    const b = bookingStep(d, ctx);
+    if ('ask' in b) {
+      // An address or prepaid with an unfinished time: the re-attempt is left for after the write.
+      if (actions.length && !d.date && !d.slot) d.goals = goals.filter((g) => g !== 'reattempt');
+      else return { kind: 'ask', ...b.ask };
+    } else {
+      booking = b;
+      actions.push({ kind: 'reattempt', body: bookingBody(b.date, b.slot) });
+    }
+  }
+
+  const today = istDate(ctx.at);
+  if (actions.length === 1) {
+    const [only] = actions;
+    if (only!.kind === 'address') {
+      return { kind: 'confirm', key: 'confirm.address', text: render('confirm.address', ctx.lang, addressVars(d, ctx), ctx.tone), actions, hasAddress: true };
+    }
+    if (only!.kind === 'prepaid') return { kind: 'confirm', key: 'confirm.prepaid', text: render('confirm.prepaid', ctx.lang, { cod: String(ctx.cod ?? '') }), actions };
+    const vars = { day: formatDay(booking!.date, today, ctx.lang), slot: slotName(booking!.slot, ctx.lang) };
+    return { kind: 'confirm', key: booking!.key, text: render(booking!.key, ctx.lang, vars), actions };
+  }
+  const lines = actions.map((a) => actionLine(a, ctx)).join('\n');
+  return { kind: 'confirm', key: 'confirm.multi', text: render('confirm.multi', ctx.lang, { lines: `\n${lines}\n` }), actions, hasAddress: goals.includes('address') };
+}
+
+// Section 8.1: a second plain "yes" while collecting. Keep the known part and fill the rest with
+// the first valid day or with morning. Only for a missing day or slot.
+export function fillWithDefaults(d: Draft, ctx: StepContext): boolean {
+  const goals = d.goals ?? ['reattempt'];
+  if (goals.includes('address') && missingAddressParts(d).length > 0) return false;
+  if (d.date && d.slot) return false;
+  const today = istDate(ctx.at);
+  if (!d.date) d.date = validDays(ctx.at).find((day) => day > today) ?? addDays(today, 1);
+  if (!d.slot) d.slot = (['morning', 'afternoon', 'evening'] as Slot[]).find((s) => isSlotOpen(d.date!, s, ctx.at, ctx.closes)) ?? 'morning';
+  d.goals = goals.includes('reattempt') ? goals : [...goals, 'reattempt'];
+  return true;
+}
+
+// After the TMS refused a date (write.date_gone): the next valid day with the same slot.
+export function newDateOffer(rejected: { date: string; slot: Slot }, ctx: StepContext): { key: TemplateKey; date: string; slot: Slot } {
+  const days = validDays(ctx.at);
+  const date = days.find((d) => d > rejected.date && isSlotOpen(d, rejected.slot, ctx.at, ctx.closes)) ?? days.at(-1)!;
+  return { key: weekday(rejected.date) === 0 ? 'confirm.sunday' : 'confirm.too_far', date, slot: rejected.slot };
+}

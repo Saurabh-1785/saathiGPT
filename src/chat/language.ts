@@ -16,8 +16,8 @@ export function openingLanguages(preferred: 'en' | 'hi' | 'ta' | null, city: str
   return first && brandLangs.includes(first) ? [first, 'en'] : ['en'];
 }
 
-// Words that carry no language: "ok", "yes", "STOP", numbers.
-const NO_SIGNAL = /^(?:ok(?:ay)?|okk|k|yes|no|stop|thanks|thank you|\d[\d\s]*)$/iu;
+// Words that carry no language: "ok", "yes", "STOP", numbers, and our own MESSAGES and PARCEL.
+const NO_SIGNAL = /^(?:ok(?:ay)?|okk|k|yes|no|stop|messages?|parcel|thanks|thank you|\d[\d\s]*)$/iu;
 const TAMIL_ROMAN = word('naalai|naalaikku|nalaikku|kaalai|kalai|maalai|madhiyam|saayangaalam|sayangalam|aama|aamaam|illai|vendam|anuppunga|anuppu|seri|sari|enna|ungal|vanakkam');
 
 // Later messages follow the customer's last message.

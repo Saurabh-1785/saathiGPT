@@ -60,6 +60,19 @@ describe('render', () => {
     );
   });
 
+  it('fills variables with digits in their names, like {line1}', () => {
+    expect(placeholders(TEXT['confirm.address'].en)).toContain('line1');
+    expect(render('confirm.address', 'en', { line1: 'Flat 2', landmark: 'SBI ATM', city: 'Mumbai', pincode: '400002' })).toBe(
+      'Please check: Flat 2, near SBI ATM, Mumbai 400002. Is this correct? Reply YES to update it.',
+    );
+  });
+
+  it('leaves out the landmark phrase when there is none', () => {
+    expect(render('confirm.address', 'en', { line1: 'Flat 2', landmark: '', city: 'Mumbai', pincode: '400002' })).toBe(
+      'Please check: Flat 2, Mumbai 400002. Is this correct? Reply YES to update it.',
+    );
+  });
+
   it('refuses a missing variable', () => {
     expect(() => render('confirm.reattempt', 'en', { day: 'x' })).toThrow(/slot/);
   });

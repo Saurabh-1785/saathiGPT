@@ -1,0 +1,551 @@
+// The conversation engine (sections 3.1, 3.2, 5.1, 5.2, 6 and 8.1). Only this file changes
+// conversation state. Every text it sends comes from templates.ts, through send.ts.
+import { randomBytes } from 'node:crypto';
+import { istDate, now } from '../clock.ts';
+import type { Db } from '../db/client.ts';
+import * as q from '../db/queries.ts';
+import { readMessage, type LlmReader, type ReadResult } from '../read/reader.ts';
+import type { SlotCloses, Slot } from '../rules/dates.ts';
+import type { TmsClient, TmsTenant } from '../tms/client.ts';
+import type { RunResult, WriteService } from '../write/service.ts';
+import { openingLanguages, replyLanguage } from './language.ts';
+import { actionLine, bookingBody, fillWithDefaults, mergeRead, newDateOffer, nextStep, type Step, type StepContext } from './proposals.ts';
+import { sendBot, type Outgoing } from './send.ts';
+import { assertMove, type State } from './states.ts';
+import { ADDRESS_PROBLEM, DONE_WORD, formatDay, type Lang, render, slotName, type TemplateKey, type Tone } from './templates.ts';
+
+export type EngineDeps = {
+  db: Db;
+  tms: TmsClient;
+  tenantFor: (tenantId: string) => Promise<TmsTenant>;
+  writes: WriteService;
+  llm: LlmReader | null;
+  closes: SlotCloses;
+};
+
+// The deadline of the request: 55 s for the test hooks, 25 s for the web chat (section 14.3).
+export type TurnOptions = { deadlineAt: number; clientMsgId?: string };
+
+type Turn = {
+  c: q.ChatContext;
+  // The STOP path saved the state and its one message itself.
+  finished?: boolean;
+  lang: Lang;
+  out: Outgoing[];
+  opts: TurnOptions;
+  messageId: string;
+  step: StepContext;
+};
+
+const REQUEST = new Set(['reschedule', 'pay_online', 'refuse', 'fix_address', 'wants_delivery']);
+const THANKS = /^(?:thanks?|thank you|thx|ty|dhanyavaad|dhanyawad|shukriya|धन्यवाद|शुक्रिया|நன்றி|ok thanks|okay thanks)[ .!।]*$/iu;
+const MESSAGES_WORD = /\b(?:messages?|msgs?|sms|texts?)\b|मैसेज|संदेश|செய்தி|மெசேஜ்/iu;
+const PARCEL_WORD = /\b(?:parcel|order|delivery|package)\b|पार्सल|ऑर्डर|பார்சல்|ஆர்டர்/iu;
+const OUTCOME: Record<string, string> = { reattempt: 'reattempt', address: 'address_updated', prepaid: 'prepaid', rto: 'rto' };
+
+const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? name;
+const sentences = (text: string) => text.split(/(?<=[.।?])\s+/u);
+const withoutFirstSentence = (text: string) => sentences(text).slice(1).join(' ');
+
+export function createEngine(deps: EngineDeps) {
+  const { db, writes } = deps;
+  const queues = new Map<string, Promise<unknown>>();
+
+  // Messages of one chat are handled one after the other (section 3.2, step 2).
+  function queued<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    const run = (queues.get(id) ?? Promise.resolve()).then(fn, fn);
+    const tail = run.catch(() => {});
+    queues.set(id, tail);
+    void tail.then(() => queues.get(id) === tail && queues.delete(id));
+    return run;
+  }
+
+  // ---------- helpers ----------
+
+  function move(t: Turn, to: State, reason?: string): void {
+    if (t.c.state === to && to !== 'confirming' && to !== 'collecting') return;
+    assertMove(t.c.state as State, to, reason);
+    t.c.state = to;
+  }
+
+  function say(t: Turn, key: string, text: string, hasAddress = false): void {
+    t.out.push({ key, text, hasAddress });
+  }
+
+  function stepContext(c: q.ChatContext, lang: Lang): StepContext {
+    return {
+      lang, tone: c.tone, at: now(), closes: deps.closes, city: c.city, cod: c.cod_amount, allowed: c.allowed_actions,
+      served: async (pincode) => {
+        if (await q.isPincodeServed(db, pincode)) return true;
+        try {
+          const answer = await deps.tms.checkPincode(await deps.tenantFor(c.tenant_id), pincode, { priority: 2 });
+          if (answer.serviceable) await q.savePincodeServed(db, pincode);
+          return answer.serviceable;
+        } catch {
+          return 'unknown';
+        }
+      },
+    };
+  }
+
+  function openQuestion(t: Turn): string {
+    if (t.c.draft.question) return t.c.draft.question;
+    if (t.c.reason_code === 'ADDRESS_ISSUE' && !t.c.draft.line1) return render('ask.address', t.lang);
+    return withoutFirstSentence(render('ask.day_slot', t.lang));
+  }
+
+  // From the first reply on, an opening or a reminder is "collecting" (section 5.2, row 6).
+  function toCollecting(t: Turn): void {
+    if (['opening_sent', 'reminded', 'closed', 'resolved', 'offering_slot', 'needs_human'].includes(t.c.state)) move(t, 'collecting');
+  }
+
+  function handoff(t: Turn, reason: string, withMessage = true): void {
+    move(t, 'needs_human');
+    t.c.handoff_reason = reason;
+    t.c.pending_field = null;
+    t.c.draft.handoff_notice = withMessage;
+    if (withMessage) say(t, 'handoff.customer', render('handoff.customer', t.lang));
+  }
+
+  // Sends a question or a proposal. `prefix` goes in front, in the same message.
+  async function apply(t: Turn, step: Step, prefix = '', wrap?: (text: string) => string): Promise<void> {
+    if (step.kind === 'handoff') return handoff(t, step.reason);
+    const text = `${prefix}${wrap ? wrap(step.text) : step.text}`;
+    await q.closeOpenProposal(db, t.c.id, 'replaced');
+    if (step.kind === 'ask') {
+      toCollecting(t);
+      if (t.c.state === 'confirming') move(t, 'collecting');
+      t.c.pending_field = step.pending;
+    } else {
+      if (t.c.state === 'writing') move(t, 'collecting'); // row 21, then row 9
+      if (!['collecting', 'confirming'].includes(t.c.state)) toCollecting(t);
+      await q.insertProposal(db, { conversationId: t.c.id, actions: step.actions, confirmText: step.text, origin: 'agent' });
+      move(t, 'confirming');
+      t.c.pending_field = null;
+    }
+    t.c.draft.question = step.text;
+    say(t, `${prefix ? 'reply.money_short+' : ''}${step.key}`, text, step.hasAddress);
+  }
+
+  function dayAndSlot(t: Turn, date: string, slot: Slot) {
+    return { day: formatDay(date, istDate(now()), t.lang), slot: slotName(slot, t.lang) };
+  }
+
+  function doneText(t: Turn, actions: q.Action[]): { key: string; text: string } {
+    if (actions.length === 1) {
+      const [a] = actions;
+      if (a!.kind === 'reattempt') return { key: 'done.reattempt', text: render('done.reattempt', t.lang, dayAndSlot(t, String(a!.body.date), a!.body.slot as Slot)) };
+      const key = `done.${a!.kind}` as TemplateKey;
+      return { key, text: render(key, t.lang) };
+    }
+    const lines = actions.map((a) => actionLine(a, t.step)).join('\n');
+    const offer = actions.some((a) => a.kind === 'reattempt') ? '' : `\n${sentences(render('done.address', t.lang)).at(-1)}`;
+    return { key: 'done.multi', text: `${DONE_WORD[t.lang]}\n${lines}${offer}` };
+  }
+
+  function setOutcome(t: Turn, kinds: string[]): void {
+    if (kinds.length === 0) return;
+    const pick = kinds.at(-1) === 'rto' ? 'rto' : kinds.includes('reattempt') ? 'reattempt' : kinds.at(-1)!;
+    t.c.outcome = OUTCOME[pick] ?? t.c.outcome;
+    t.c.resolved_at ??= now();
+  }
+
+  // Row 27: repeat the booked result, no write.
+  function repeatResult(t: Turn): void {
+    const o = t.c.outcome;
+    if (o === 'reattempt' && t.c.booked_date && t.c.booked_slot) {
+      say(t, 'done.reattempt', render('done.reattempt', t.lang, dayAndSlot(t, t.c.booked_date, t.c.booked_slot as Slot)));
+    } else if (o === 'address_updated') say(t, 'done.address', render('done.address', t.lang));
+    else if (o === 'prepaid') say(t, 'done.prepaid', render('done.prepaid', t.lang));
+    else if (o === 'rto') say(t, 'done.rto', render('done.rto', t.lang));
+    else say(t, 'reply.thanks', render('reply.thanks', t.lang));
+  }
+
+  // ---------- writes ----------
+
+  async function afterWrites(t: Turn, actions: q.Action[], results: RunResult[]): Promise<void> {
+    if (results.some((r) => r.optedOut)) {
+      move(t, 'opted_out');
+      t.c.pending_field = null;
+      return;
+    }
+    if (results.some((r) => r.status === 'needs_human')) return handoff(t, 'write_failed');
+    if (results.some((r) => ['unknown', 'queued', 'sending'].includes(r.status))) {
+      move(t, 'write_pending');
+      say(t, 'write.noted', render('write.noted', t.lang));
+      return;
+    }
+
+    const done = actions.filter((a) => results.some((r) => r.kind === a.kind && r.status === 'confirmed'));
+    const failed = results.find((r) => r.status === 'rejected');
+    setOutcome(t, done.map((a) => a.kind));
+    if (!failed) {
+      const { key, text } = doneText(t, done);
+      move(t, done.some((a) => a.kind === 'reattempt' || a.kind === 'rto') ? 'resolved' : 'offering_slot');
+      t.c.draft = { question: withoutFirstSentence(render('ask.day_slot', t.lang)) };
+      t.c.pending_field = null;
+      say(t, key, text, done.some((a) => a.kind === 'address'));
+      return;
+    }
+
+    // Section 6.6: list what worked, then ask about the failed part.
+    const donePrefix = done.length ? `${DONE_WORD[t.lang]}\n${done.map((a) => actionLine(a, t.step)).join('\n')}\n` : '';
+    const action = actions.find((a) => a.kind === failed.kind)!;
+    if (failed.kind === 'reattempt' && (failed.code === 'BAD_DATE' || failed.code === 'BAD_SLOT')) {
+      const offer = newDateOffer({ date: String(action.body.date), slot: action.body.slot as Slot }, t.step);
+      const confirm: Step = {
+        kind: 'confirm', key: offer.key, text: render(offer.key, t.lang, dayAndSlot(t, offer.date, offer.slot)),
+        actions: [{ kind: 'reattempt', body: bookingBody(offer.date, offer.slot) }],
+      };
+      t.c.draft = { goals: ['reattempt'], date: offer.date, slot: offer.slot };
+      return apply(t, confirm, donePrefix);
+    }
+    if (failed.kind === 'address' && (failed.code === 'BAD_PINCODE' || failed.code === 'NOT_SERVICEABLE')) {
+      const pincode = String(action.body.pincode);
+      const key = failed.code === 'BAD_PINCODE' ? 'pin.wrong_length' : 'pin.not_served';
+      t.c.draft = { ...t.c.draft, goals: ['address'], rejected_pincodes: [...(t.c.draft.rejected_pincodes ?? []), pincode] };
+      delete t.c.draft.pincode;
+      return apply(t, { kind: 'ask', key, text: render(key, t.lang, { pincode, city: t.c.city }), pending: 'pincode' }, donePrefix);
+    }
+    return handoff(t, 'write_failed');
+  }
+
+  async function acceptAndWrite(t: Turn): Promise<void> {
+    const proposal = await q.openProposal(db, t.c.id);
+    if (!proposal) return repeatResult(t);
+    const accepted = await writes.acceptYes({ conversationId: t.c.id, proposalId: proposal.id, messageId: t.messageId });
+    if (accepted.verdict === 'human') return handoff(t, accepted.reason === 'needs_human' ? 'write_failed' : 'change_after_booking');
+    if (accepted.verdict === 'already_answered' || accepted.writes.length === 0) {
+      move(t, t.c.outcome ? 'resolved' : 'collecting');
+      return repeatResult(t);
+    }
+    move(t, 'writing');
+    const results = await writes.runWrites(accepted.writes.map((w) => w.id), { deadlineAt: t.opts.deadlineAt, priority: 1 });
+    t.c.unclear_count = 0;
+    await afterWrites(t, proposal.actions.filter((a) => accepted.writes.some((w) => w.kind === a.kind)), results);
+  }
+
+  // ---------- STOP (section 3.6) ----------
+
+  async function optOut(t: Turn, rule: string): Promise<string[]> {
+    let writeIds: string[] = [];
+    const sent = await db.begin(async (tx) => {
+      writeIds = await q.saveOptOut(tx, { tenantId: t.c.tenant_id, shipmentId: t.c.shipment_id, conversationId: t.c.id, phoneHash: t.c.phone_hash });
+      await q.insertEvent(tx, { tenantId: t.c.tenant_id, shipmentId: t.c.shipment_id, conversationId: t.c.id, type: 'customer_opted_out', actor: 'customer', data: { rule } });
+      return sendBot(tx, t.c.id, [{ key: 'stop.done', text: render('stop.done', t.lang) }], { stopConfirmation: true });
+    });
+    t.c.state = 'opted_out';
+    t.finished = true;
+    for (const id of writeIds) await writes.runWrites([id], { deadlineAt: t.opts.deadlineAt, priority: 1 });
+    return sent;
+  }
+
+  // ---------- one customer message ----------
+
+  async function request(t: Turn, r: ReadResult, money: boolean): Promise<boolean> {
+    const merged = mergeRead(t.c.draft, r, now(), deps.closes);
+    const step = await nextStep(merged.draft, t.step, merged.badPincode);
+    if (!step) return false;
+    t.c.draft = merged.draft;
+    t.c.draft.plain_yes = 0;
+    t.c.unclear_count = 0;
+    await apply(t, step, money ? `${render('reply.money_short', t.lang)} ` : '');
+    return true;
+  }
+
+  async function unclear(t: Turn, reply: () => void): Promise<void> {
+    t.c.unclear_count += 1;
+    if (t.c.unclear_count >= 3) return handoff(t, 'unclear');
+    toCollecting(t);
+    reply();
+  }
+
+  async function route(t: Turn, read: Awaited<ReturnType<typeof readMessage>>, text: string): Promise<void> {
+    const r = read.result;
+    const i = r.intents;
+    const d = t.c.draft;
+    const plainYes = i.length === 1 && i[0] === 'confirm_yes';
+    const plainNo = i.length === 1 && i[0] === 'confirm_no';
+    const hasRequest = i.some((x) => REQUEST.has(x)) || r.address !== undefined;
+    const money = i.includes('ask_money');
+    const thanks = THANKS.test(text.trim());
+
+    // A STOP "ask" (section 8.7): stop the messages, or the parcel?
+    if (read.stop === 'ask') {
+      const delivery = r.day.type !== 'none' || r.slot !== 'none';
+      if (delivery) {
+        const merged = mergeRead(d, r, now(), deps.closes);
+        const step = await nextStep(merged.draft, t.step);
+        if (step && step.kind !== 'handoff') {
+          t.c.draft = { ...merged.draft, stop_asked: 'deliver' };
+          return apply(t, step, '', (q2) => render('ask.stop_or_deliver', t.lang, { open_question: q2 }));
+        }
+      }
+      t.c.draft = { ...d, stop_asked: 'cancel' };
+      await q.closeOpenProposal(db, t.c.id, 'replaced');
+      toCollecting(t);
+      if (t.c.state === 'confirming') move(t, 'collecting');
+      t.c.pending_field = 'stop_or_cancel';
+      say(t, 'ask.stop_or_cancel', render('ask.stop_or_cancel', t.lang));
+      return;
+    }
+
+    if (d.stop_asked === 'cancel') {
+      delete t.c.draft.stop_asked;
+      t.c.pending_field = null;
+      if (MESSAGES_WORD.test(text)) {
+        t.out.push(...(await optOut(t, 'stop_or_cancel: messages')).map((x) => ({ key: 'stop.done', text: x })));
+        return;
+      }
+      if (PARCEL_WORD.test(text) || i.includes('refuse')) {
+        t.c.draft = { goals: ['rto'], rto_reason: 'does_not_want' };
+        const step = await nextStep(t.c.draft, t.step);
+        return apply(t, step!);
+      }
+      return handoff(t, 'unclear', false);
+    }
+    if (d.stop_asked === 'deliver') {
+      delete t.c.draft.stop_asked;
+      if (!plainYes && !plainNo && !hasRequest) return handoff(t, 'unclear', false);
+    }
+
+    // Section 5.2, rows 30 and 31.
+    if (t.c.state === 'needs_human') {
+      if (t.c.handoff_reason !== 'no_reply') {
+        if (!d.handoff_notice) {
+          t.c.draft.handoff_notice = true;
+          say(t, 'handoff.customer', render('handoff.customer', t.lang));
+        }
+        return;
+      }
+      t.c.handoff_reason = null;
+    }
+
+    if (i.includes('want_human')) return handoff(t, 'customer_asked');
+    if (i.includes('already_received')) return handoff(t, 'already_received');
+
+    // Rows 36 and 37: a closed chat opens again only for a real request.
+    if (t.c.state === 'closed' && !hasRequest) return;
+    if (t.c.state === 'write_pending') {
+      if (hasRequest) return handoff(t, 'change_after_booking');
+      say(t, 'write.noted', render('write.noted', t.lang));
+      return;
+    }
+
+    if (t.c.state === 'confirming') {
+      if (plainYes) return acceptAndWrite(t);
+      if (plainNo) {
+        await q.closeOpenProposal(db, t.c.id, 'declined');
+        if (d.dayNote === 'too_far') return handoff(t, 'other');
+        move(t, 'collecting');
+        t.c.pending_field = 'intent';
+        t.c.draft = { ...d, question: render('ask.after_no', t.lang) };
+        say(t, 'ask.after_no', render('ask.after_no', t.lang));
+        return;
+      }
+    }
+    if (t.c.state === 'resolved' && (plainYes || thanks)) return repeatResult(t);
+    if (t.c.state === 'offering_slot') {
+      if (plainNo || thanks) {
+        move(t, 'resolved');
+        say(t, 'reply.thanks', render('reply.thanks', t.lang));
+        return;
+      }
+      if (plainYes) {
+        t.c.draft = { ...d, question: render('ask.day_slot', t.lang) };
+        say(t, 'ask.day_slot', render('ask.day_slot', t.lang));
+        return;
+      }
+    }
+
+    // Abuse with no real request (row 35). A resolved or needs_human chat gets no reply.
+    if (i.includes('abuse') && !hasRequest) {
+      if (['resolved', 'needs_human'].includes(t.c.state)) return;
+      move(t, 'closed');
+      t.c.close_reason = 'abuse';
+      t.c.pending_field = null;
+      say(t, 'reply.abuse', render('reply.abuse', t.lang));
+      return;
+    }
+
+    if (hasRequest && (await request(t, r, money))) return;
+
+    if (money) {
+      toCollecting(t);
+      t.c.draft = { ...d, question: render('ask.day_slot', t.lang) };
+      say(t, 'reply.money', render('reply.money', t.lang));
+      return;
+    }
+
+    if (plainYes) return plainYesOutsideConfirming(t);
+    if (plainNo && t.c.reason_code === 'CUSTOMER_REFUSED' && ['opening_sent', 'reminded', 'collecting'].includes(t.c.state)) {
+      t.c.draft = { goals: ['rto'], rto_reason: 'does_not_want' };
+      return apply(t, (await nextStep(t.c.draft, t.step))!);
+    }
+
+    if (i.includes('greeting')) {
+      toCollecting(t);
+      say(t, 'open_question', openQuestion(t));
+      return;
+    }
+    if (i.includes('ask_order')) {
+      toCollecting(t);
+      const vars = { brand: t.c.brand_name, item: t.c.item_name ?? t.c.brand_name, cod: String(t.c.cod_amount ?? ''), open_question: openQuestion(t) };
+      say(t, 'reply.order_info', render('reply.order_info', t.lang, vars));
+      return;
+    }
+    if (i.includes('courier_never_came')) {
+      toCollecting(t);
+      say(t, 'reply.courier_never_came', render('reply.courier_never_came', t.lang, { open_question: openQuestion(t) }));
+      return;
+    }
+    if (i.includes('off_topic')) {
+      return unclear(t, () => {
+        const first = sentences(render('reply.off_topic', t.lang, { brand: t.c.brand_name }))[0];
+        say(t, 'reply.off_topic', `${first} ${openQuestion(t)}`);
+      });
+    }
+    return unclear(t, () => say(t, 'reply.unclear', render('reply.unclear', t.lang, { open_question: openQuestion(t) })));
+  }
+
+  // Section 8.1: what a plain "yes" means outside a confirmation.
+  async function plainYesOutsideConfirming(t: Turn): Promise<void> {
+    if (t.c.state === 'opening_sent' || t.c.state === 'reminded' || t.c.state === 'closed') {
+      if (t.c.reason_code === 'COD_NOT_READY') {
+        t.c.draft = { goals: ['prepaid'] };
+        return apply(t, (await nextStep(t.c.draft, t.step))!);
+      }
+      const key = t.c.reason_code === 'ADDRESS_ISSUE' ? 'ask.address' : 'ask.day_slot';
+      toCollecting(t);
+      t.c.pending_field = key === 'ask.address' ? 'address' : 'day_slot';
+      t.c.draft = { ...t.c.draft, question: render(key, t.lang) };
+      say(t, key, render(key, t.lang));
+      return;
+    }
+    const d = t.c.draft;
+    d.plain_yes = (d.plain_yes ?? 0) + 1;
+    if (d.plain_yes >= 2 && fillWithDefaults(d, t.step)) {
+      const step = await nextStep(d, t.step);
+      if (step) return apply(t, step);
+    }
+    toCollecting(t);
+    say(t, 'open_question', openQuestion(t));
+  }
+
+  // ---------- timers (the scheduler runs them, task 11) ----------
+
+  function timer(c: q.ChatContext): { nextAction: 'remind' | 'handoff' | 'settle' | null; nextActionAt: Date | null } {
+    const at = (min: number) => new Date(now().getTime() + min * 60_000);
+    if (c.state === 'collecting' || c.state === 'confirming' || c.state === 'opening_sent') {
+      return c.reminder_count === 0
+        ? { nextAction: 'remind', nextActionAt: at(c.remind_after_min) }
+        : { nextAction: 'handoff', nextActionAt: at(c.handoff_after_min) };
+    }
+    if (c.state === 'offering_slot') return { nextAction: 'settle', nextActionAt: at(60) };
+    return { nextAction: null, nextActionAt: null };
+  }
+
+  async function handleCustomerMessage(conversationId: string, text: string, opts: TurnOptions): Promise<{ messages: string[] }> {
+    return queued(conversationId, async () => {
+      const c = await q.chatContext(db, conversationId);
+      if (!c) throw new Error('no such conversation');
+      const read = await readMessage(text, { customerNames: [c.customer_name], pendingField: c.pending_field }, deps.llm);
+      const msg = await q.insertMessage(db, {
+        conversationId, sender: 'customer', body: text, bodyMasked: String(read.masked), hasAddress: read.hasAddress, clientMsgId: opts.clientMsgId ?? null,
+      });
+      const ev = (type: string, data: Record<string, unknown>) =>
+        q.insertEvent(db, { tenantId: c.tenant_id, shipmentId: c.shipment_id, conversationId, type, actor: 'customer', data });
+      await ev('message_received', { seq: msg.seq, has_address: read.hasAddress });
+      await q.insertEvent(db, {
+        tenantId: c.tenant_id, shipmentId: c.shipment_id, conversationId, type: 'message_read', actor: 'agent',
+        data: { intents: read.result.intents, reader: read.route, confidence: read.result.confidence },
+      });
+      await q.noteCustomerMessage(db, conversationId);
+
+      if (c.state === 'opted_out') {
+        await q.insertEvent(db, { tenantId: c.tenant_id, shipmentId: c.shipment_id, conversationId, type: 'reply_dropped', actor: 'agent', data: { reason: 'opted_out' } });
+        return { messages: [] };
+      }
+
+      const addressOnly = read.hasAddress && read.result.intents.every((x) => x === 'fix_address');
+      const lang = replyLanguage(text, c.reply_language as Lang, c.languages, {
+        llmLanguage: read.result.source === 'llm' ? read.result.language : undefined,
+        addressOnly,
+      });
+      const t: Turn = { c: { ...c, draft: { ...c.draft }, reply_language: lang }, lang, out: [], opts, messageId: msg.id, step: stepContext(c, lang) };
+
+      if (read.stop === 'opt_out') return { messages: await optOut(t, 'stop rules') };
+      // Human mode: only a clear STOP acts (section 3.2, step 4).
+      if (c.mode === 'human') return { messages: [] };
+
+      await route(t, read, text);
+      if (t.finished) return { messages: t.out.map((o) => o.text) };
+
+      await q.saveConversation(db, { ...t.c, ...timer(t.c) });
+      return { messages: await sendBot(db, conversationId, t.out) };
+    });
+  }
+
+  // ---------- the first message ----------
+
+  function openingKey(reason: string, remark: string | null): TemplateKey {
+    if (reason === 'FUTURE_DELIVERY_REQUESTED') return 'open.future';
+    if (reason === 'ADDRESS_ISSUE') return 'open.address';
+    if (reason === 'COD_NOT_READY') return 'open.cod';
+    if (reason === 'CUSTOMER_REFUSED') return /not ordered/i.test(remark ?? '') ? 'open.not_ordered' : 'open.refused';
+    return 'open.not_reachable';
+  }
+
+  function addressProblem(remark: string | null): keyof typeof ADDRESS_PROBLEM {
+    if (/pincode/i.test(remark ?? '')) return 'pincode_mismatch';
+    if (/landmark|locate/i.test(remark ?? '')) return 'landmark_needed';
+    return 'house_missing';
+  }
+
+  async function startConversation(o: {
+    tenantId: string; shipmentId: string; ndrId: string; source: 'live' | 'eval' | 'demo'; ndrClosed?: boolean;
+  }): Promise<{ conversationId: string; messages: string[] }> {
+    const s = await q.shipmentForStart(db, o.shipmentId, o.ndrId);
+    if (!s) throw new Error('no such shipment');
+    const chatToken = randomBytes(32).toString('base64url');
+    const langs = openingLanguages(s.preferred_language, s.city, s.languages) as Lang[];
+    const base = { tenantId: o.tenantId, shipmentId: o.shipmentId, ndrId: o.ndrId, source: o.source, chatToken, replyLanguage: langs[0]! };
+
+    // Row 2: a phone that opted out gets no message.
+    if (await q.isOptedOut(db, s.tenant_id, s.phone_hash)) {
+      const id = await q.createConversation(db, { ...base, state: 'opted_out', pendingField: null, nextAction: null, nextActionAt: null });
+      return { conversationId: id, messages: [] };
+    }
+    // Row 3: the only NDR is closed.
+    if (o.ndrClosed) {
+      const id = await q.createConversation(db, { ...base, state: 'resolved', pendingField: null, nextAction: null, nextActionAt: null });
+      return { conversationId: id, messages: await sendBot(db, id, [{ key: 'resolved.already', text: render('resolved.already', langs[0]!) }]) };
+    }
+
+    const key = openingKey(s.reason_code, s.courier_remark);
+    const tone: Tone = s.tone;
+    const text = langs
+      .map((lang) => {
+        const vars = {
+          name: firstName(s.customer_name), brand: s.brand_name, item: s.item_name ?? s.brand_name, cod: String(s.cod_amount ?? ''),
+          address_problem: ADDRESS_PROBLEM[addressProblem(s.courier_remark)][lang],
+        };
+        const full = render(key, lang, vars, tone);
+        // An unknown reason: open.not_reachable without its second sentence (section 6.3).
+        return s.reason_code === 'OTHER' ? sentences(full).filter((_x, n) => n !== 1).join(' ') : full;
+      })
+      .join('\n\n');
+
+    return db.begin(async (tx) => {
+      const id = await q.createConversation(tx, {
+        ...base, state: 'opening_sent', pendingField: s.reason_code === 'ADDRESS_ISSUE' ? 'address' : null,
+        nextAction: 'remind', nextActionAt: new Date(now().getTime() + s.remind_after_min * 60_000),
+      });
+      return { conversationId: id, messages: await sendBot(tx, id, [{ key, text }]) };
+    });
+  }
+
+  return { startConversation, handleCustomerMessage };
+}
+
+export type Engine = ReturnType<typeof createEngine>;

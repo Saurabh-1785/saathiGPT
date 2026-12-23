@@ -38,7 +38,8 @@ export const DEFAULT_TIMING: Timing = {
 export const BACKGROUND_FIRST_WAIT_MS = 30_000;
 
 export type RunContext = { deadlineAt: number; priority: Priority };
-export type RunResult = { id: string; kind: q.WriteKind; status: string; optedOut: boolean };
+// `code` is the TMS error code of the last try, such as BAD_DATE, when there was one.
+export type RunResult = { id: string; kind: q.WriteKind; status: string; optedOut: boolean; code?: string };
 export type AcceptResult =
   | { verdict: 'go'; writes: q.WriteRow[]; repeat: string[] }
   | { verdict: 'human'; reason: 'write_in_progress' | 'needs_human' | 'policy' }
@@ -61,7 +62,7 @@ export function createWriteService(deps: {
 
   async function current(id: string, optedOut = false): Promise<RunResult> {
     const w = (await q.getWrite(db, id))!;
-    return { id, kind: w.kind, status: w.status, optedOut };
+    return { id, kind: w.kind, status: w.status, optedOut, ...(w.last_error ? { code: w.last_error } : {}) };
   }
 
   // Section 4.7, plus the rules of section 5.6, in one transaction.
@@ -216,7 +217,7 @@ export function createWriteService(deps: {
           if (unclear) return settleAfterUnclear(res.status, res.code);
           await save({ status: 'rejected', lastHttp: res.status, lastError: res.code });
           await event('tms_write_rejected', 'tms', { status: res.status, code: res.code });
-          return { id, kind: w.kind, status: 'rejected', optedOut };
+          return { id, kind: w.kind, status: 'rejected', optedOut, code: res.code };
 
         case 'conflict':
           if (res.code === 'OPTED_OUT') {

@@ -20,6 +20,6 @@ export const DEFAULT_BRAND: BrandRules = {
 };
 
 // An action the brand does not allow is not offered; if the customer asks for it, a person decides.
-export function allowsAction(brand: BrandRules, action: Action): boolean {
+export function allowsAction(brand: Pick<BrandRules, 'allowedActions'>, action: Action): boolean {
   return brand.allowedActions.includes(action);
 }

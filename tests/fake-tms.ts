@@ -46,7 +46,8 @@ type Fault =
   | { type: 'hang'; ms: number; n: number; kind?: WriteKind }
   | { type: 'rate_limit'; seconds: number; n: number }
   | { type: 'late'; ms: number; n: number; kind?: WriteKind }
-  | { type: 'refuse'; n: number };
+  | { type: 'refuse'; n: number }
+  | { type: 'reject'; n: number; kind: WriteKind; code: string };
 
 const CITY_PINS: Record<string, string> = {
   Mumbai: '400001', Delhi: '110001', Bengaluru: '560001', Pune: '411001', Chennai: '600001',
@@ -78,7 +79,7 @@ export class FakeTms {
     this.tenants.set(key, { shipments: new Map(), ndrs: [], replies: new Map() });
   }
 
-  addNdr(key: string, o: Partial<{ awb: string; brand: string; reason: string; city: string; pincode: string; language: string | null; cod: number }> = {}): FakeNdr {
+  addNdr(key: string, o: Partial<{ awb: string; brand: string; reason: string; city: string; pincode: string; language: string | null; cod: number; remark: string; name: string; phone: string }> = {}): FakeNdr {
     const t = this.tenant(key)!;
     const n = ++this.counter;
     const city = o.city ?? 'Mumbai';
@@ -87,12 +88,12 @@ export class FakeTms {
       awb: o.awb ?? `DLVFAKE${String(100000 + n)}`,
       brand: o.brand ?? 'boAt',
       reason_code: o.reason ?? 'CUSTOMER_NOT_REACHABLE',
-      courier_remark: 'Phone switched off, no answer at door',
+      courier_remark: o.remark ?? 'Phone switched off, no answer at door',
       attempt_no: 1,
       attempted_at: new Date(now().getTime() - n * 60_000).toISOString(),
       payment_mode: 'COD',
       cod_amount: o.cod ?? 499,
-      customer: { name: 'Test Customer', phone: '9000000000', preferred_language: o.language ?? null },
+      customer: { name: o.name ?? 'Test Customer', phone: o.phone ?? `90000${String(n).padStart(5, '0')}`, preferred_language: o.language ?? null },
       address: { line1: 'Flat 1, Test Road', city, pincode: o.pincode ?? CITY_PINS[city] ?? '400001' },
       items: [{ sku: 'SKU1', name: 'Earbuds', qty: 1 }],
       open: true,
@@ -131,6 +132,8 @@ export class FakeTms {
   rateLimit(seconds: number, n = 1) { this.faults.push({ type: 'rate_limit', seconds, n }); }
   late(ms: number, n = 1, kind?: WriteKind) { this.faults.push({ type: 'late', ms, n, kind }); }
   refuse(n: number) { this.faults.push({ type: 'refuse', n }); }
+  // The TMS refuses the next n writes of this kind with 422 and this code, without saving them.
+  reject(kind: WriteKind, code: string, n = 1) { this.faults.push({ type: 'reject', n, kind, code }); }
   ignoreKeys() { this.keysIgnored = true; }
   clearFaults() { this.faults = []; }
 
@@ -138,6 +141,7 @@ export class FakeTms {
     const i = this.faults.findIndex((f) => {
       if (f.type === 'hang') return f.kind === undefined || f.kind === write;
       if (f.type === 'rate_limit' || f.type === 'refuse') return true;
+      if (f.type === 'reject') return f.kind === write;
       if (f.type === 'fail_before') return f.kind === undefined || f.kind === (write ?? 'read');
       return write !== null && (f.kind === undefined || f.kind === write);
     });
@@ -196,6 +200,7 @@ export class FakeTms {
       log.status = 'dropped';
       throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
     }
+    if (fault?.type === 'reject') return this.reply(log, 422, { error: { code: fault.code, message: 'Rejected by test' } });
     if (fault?.type === 'rate_limit') return this.reply(log, 429, { error: { code: 'RATE_LIMITED', message: 'Too many requests' } }, { 'retry-after': String(fault.seconds) });
     if (fault?.type === 'fail_before') return this.reply(log, 500, { error: { code: 'INTERNAL', message: 'Internal error' } });
     if (fault?.type === 'lose_response') {
