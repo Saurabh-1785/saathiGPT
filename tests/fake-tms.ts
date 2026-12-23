@@ -43,7 +43,7 @@ type Fault =
   | { type: 'lose_response'; n: number; kind?: WriteKind }
   | { type: 'lose_with_500'; n: number; kind?: WriteKind }
   | { type: 'fail_before'; n: number; kind?: WriteKind | 'read' }
-  | { type: 'hang'; ms: number; n: number }
+  | { type: 'hang'; ms: number; n: number; kind?: WriteKind }
   | { type: 'rate_limit'; seconds: number; n: number }
   | { type: 'late'; ms: number; n: number; kind?: WriteKind }
   | { type: 'refuse'; n: number };
@@ -62,6 +62,12 @@ export class FakeTms {
   private tenants = new Map<string, Tenant>();
   private faults: Fault[] = [];
   private keysIgnored = false;
+  private writeCount = 0;
+  // Called before each write is handled, with its number (1, 2, ...). May be async.
+  onWrite: ((n: number, kind: WriteKind) => void | Promise<void>) | undefined;
+  // false, as the sandbox does (docs/tms-findings.md, check 16): after an opt-out a repeated key
+  // still gets its saved answer. true: even a repeated key gets 409; only for R19's "match" branch.
+  optOutBeforeReplay = false;
   private counter = 0;
 
   readonly baseUrl = 'https://tms.test';
@@ -100,6 +106,13 @@ export class FakeTms {
     return ndr;
   }
 
+  // The customer opted out through some other way.
+  optOut(key: string, awb: string): void {
+    const s = this.shipment(key, awb)!;
+    s.opted_out = true;
+    s.timeline.push({ at: now().toISOString(), event: 'CUSTOMER_OPTED_OUT', detail: '' });
+  }
+
   shipment(key: string, awb: string): FakeShipment | undefined {
     return this.tenant(key)?.shipments.get(awb);
   }
@@ -114,7 +127,7 @@ export class FakeTms {
   loseResponse(n: number, kind?: WriteKind) { this.faults.push({ type: 'lose_response', n, kind }); }
   loseWith500(n: number, kind?: WriteKind) { this.faults.push({ type: 'lose_with_500', n, kind }); }
   failBefore(n: number, kind?: WriteKind | 'read') { this.faults.push({ type: 'fail_before', n, kind }); }
-  hang(ms: number, n = 1) { this.faults.push({ type: 'hang', ms, n }); }
+  hang(ms: number, n = 1, kind?: WriteKind) { this.faults.push({ type: 'hang', ms, n, kind }); }
   rateLimit(seconds: number, n = 1) { this.faults.push({ type: 'rate_limit', seconds, n }); }
   late(ms: number, n = 1, kind?: WriteKind) { this.faults.push({ type: 'late', ms, n, kind }); }
   refuse(n: number) { this.faults.push({ type: 'refuse', n }); }
@@ -123,7 +136,8 @@ export class FakeTms {
 
   private takeFault(write: WriteKind | null): Fault | undefined {
     const i = this.faults.findIndex((f) => {
-      if (f.type === 'hang' || f.type === 'rate_limit' || f.type === 'refuse') return true;
+      if (f.type === 'hang') return f.kind === undefined || f.kind === write;
+      if (f.type === 'rate_limit' || f.type === 'refuse') return true;
       if (f.type === 'fail_before') return f.kind === undefined || f.kind === (write ?? 'read');
       return write !== null && (f.kind === undefined || f.kind === write);
     });
@@ -176,6 +190,7 @@ export class FakeTms {
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     const run = () => this.handle(key, method, url, body, idem);
 
+    if (write) await this.onWrite?.(++this.writeCount, write);
     const fault = this.takeFault(write);
     if (fault?.type === 'refuse') {
       log.status = 'dropped';
@@ -242,6 +257,7 @@ export class FakeTms {
     if (method === 'GET' && !m[2]) return ok({ ...shipmentView(s), brand: s.brand, cod_amount: s.cod_amount, timeline: s.timeline });
 
     if (method !== 'POST' || !m[2]) return err(404, 'NOT_FOUND', 'No such route');
+    if (this.optOutBeforeReplay && s.opted_out && m[2] !== 'opt-out') return err(409, 'OPTED_OUT', 'Customer opted out of messages');
     if (idem && !this.keysIgnored) {
       const saved = t.replies.get(idem);
       if (saved) return { status: saved.status, body: saved.body, headers: { 'idempotent-replay': 'true' } };

@@ -12,7 +12,13 @@ export type TmsTenant = {
   onKeyRejected?: (status: number) => void;
 };
 
-export type CallOptions = { priority: Priority; deadlineAt?: number };
+export type CallOptions = {
+  priority: Priority;
+  deadlineAt?: number;
+  // Runs after the limiter lets the call go and just before it is sent. Returning false cancels
+  // the call; the write service uses it to renew its shipment lease (section 4.6).
+  beforeSend?: () => Promise<boolean>;
+};
 
 export type WriteKind = 'reattempt' | 'address' | 'prepaid' | 'rto' | 'opt_out';
 
@@ -33,10 +39,10 @@ export type WriteResult =
   // It may or may not have been applied: timeout, dropped connection, 5xx, unreadable 2xx.
   | { outcome: 'unclear'; status?: number; error: 'timeout' | 'network' | 'server' | 'bad_shape' | 'unexpected' }
   // It was certainly not applied.
-  | { outcome: 'not_sent'; reason: 'rate_limited' | 'refused' | 'deadline'; retryAfterMs?: number }
+  | { outcome: 'not_sent'; reason: 'rate_limited' | 'refused' | 'deadline' | 'lease_lost'; retryAfterMs?: number }
   | { outcome: 'key_rejected'; status: number };
 
-export type ErrorKind = 'key_rejected' | 'not_found' | 'rejected' | 'unavailable' | 'bad_shape' | 'deadline';
+export type ErrorKind = 'key_rejected' | 'not_found' | 'rejected' | 'unavailable' | 'bad_shape' | 'deadline' | 'lease_lost';
 
 export class TmsError extends Error {
   readonly kind: ErrorKind;
@@ -126,6 +132,7 @@ export function createTmsClient(cfg: { baseUrl: string; timeoutMs: number; fetch
     let pauses = 0;
     for (let attempt = 1; ; attempt++) {
       await waitTurn(tenant, opts);
+      if (opts.beforeSend && !(await opts.beforeSend())) throw new TmsError('lease_lost', 'lease lost before the call');
       const r = await send(tenant, 'GET', path);
       if (r.kind === 'response' && r.status === 429 && pauses < MAX_429_PAUSES) {
         pauses++;
@@ -162,6 +169,7 @@ export function createTmsClient(cfg: { baseUrl: string; timeoutMs: number; fetch
     } catch {
       return { outcome: 'not_sent', reason: 'deadline' };
     }
+    if (opts.beforeSend && !(await opts.beforeSend())) return { outcome: 'not_sent', reason: 'lease_lost' };
     const r = await send(tenant, 'POST', `/v1/shipments/${encodeURIComponent(awb)}/${WRITE_PATH[kind]}`, body, idemKey);
     if (r.kind === 'timeout') return { outcome: 'unclear', error: 'timeout' };
     if (r.kind === 'network') return { outcome: 'unclear', error: 'network' };

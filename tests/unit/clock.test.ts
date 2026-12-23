@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { addDays, fixClock, istDate, istHour, now, useRealClock, weekday } from '../../src/clock.ts';
+import { addDays, fixClock, istDate, istHour, now, runClockFrom, useRealClock, weekday } from '../../src/clock.ts';
 
 afterEach(() => useRealClock());
 
@@ -7,6 +7,15 @@ describe('clock', () => {
   it('can be fixed for tests', () => {
     fixClock('2026-12-23T10:00:00+05:30');
     expect(now().toISOString()).toBe('2026-12-23T04:30:00.000Z');
+  });
+
+  it('can start at a fixed time and keep running', async () => {
+    runClockFrom('2026-12-23T10:00:00+05:30');
+    const a = now().getTime();
+    await new Promise((r) => setTimeout(r, 20));
+    const b = now().getTime();
+    expect(a - Date.parse('2026-12-23T04:30:00Z')).toBeLessThan(50);
+    expect(b).toBeGreaterThan(a);
   });
 
   it('gives the Indian date, not the UTC date', () => {

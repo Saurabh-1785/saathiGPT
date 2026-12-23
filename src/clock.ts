@@ -16,6 +16,13 @@ export function fixClock(iso: string): void {
   source = () => new Date(fixed);
 }
 
+// A clock that starts at `iso` and then runs at normal speed. For flow tests.
+export function runClockFrom(iso: string): void {
+  const offset = Date.parse(iso) - Date.now();
+  if (Number.isNaN(offset)) throw new Error('runClockFrom: not a date');
+  source = () => new Date(Date.now() + offset);
+}
+
 export function useRealClock(): void {
   source = () => new Date();
 }

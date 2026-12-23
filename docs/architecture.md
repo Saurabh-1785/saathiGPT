@@ -1,0 +1,20 @@
+# Architecture
+
+The full write-up comes on day 5. Until then this file records the decisions that changed.
+
+## Decisions changed
+
+**23 December. Change policy after a booking.** The sandbox replaces a booking with a second re-attempt, and an address with a second address, so both are automatic.
+An RTO after a booking is automatic; anything after an RTO is automatic for 30 minutes and then goes to a person, because the TMS lets a re-attempt undo an RTO without a check.
+
+**23 December. 409 OPTED_OUT.** The TMS refuses every write after an opt-out with 409 OPTED_OUT, so it is final, not "unknown": the write is rejected and the opt-out is saved on our side.
+After an unclear try the shipment is read back first; for an `opt_out` write the 409 means the goal is reached, so it is confirmed.
+
+**23 December. Polling.** The TMS lists NDRs oldest first and appends new ones, so a poll reads from the last page backwards until a page is fully known.
+All pages are read before anything is saved, oldest first, and a full read runs every 6 hours as a safety net.
+
+**23 December. Pilot brands.** `PILOT_BRANDS` is boAt, Mamaearth and Wakefit, because every NDR the sandbox creates is Wakefit.
+`MAX_AUTO_OPEN` limits only the first import; an NDR that arrives later is always contacted.
+
+**23 December. Sandbox NDRs are never retried.** `POST /v1/sandbox/ndr` ignores the Idempotency-Key, so a retry could create a second NDR.
+The demo page makes one call and shows an error if it fails.

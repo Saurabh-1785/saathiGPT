@@ -127,9 +127,11 @@ export async function insertProposal(
 
 // Section 4.7. One transaction: accept the open proposal, create one write per action, move the
 // chat to `writing`. A proposal that is no longer open creates nothing and returns [].
+// `kinds` limits which actions become writes (the rest repeat an earlier result); default all.
 export async function acceptProposal(
   db: Db,
   a: { conversationId: string; proposalId: string; messageId: string },
+  kinds?: string[],
 ): Promise<WriteRow[]> {
   return db.begin(async (tx) => {
     const [conv] = await tx<{ tenant_id: string; shipment_id: string }>`
@@ -142,6 +144,7 @@ export async function acceptProposal(
 
     const writes: WriteRow[] = [];
     for (const [i, action] of proposal.actions.entries()) {
+      if (kinds && !kinds.includes(action.kind)) continue;
       const [w] = await tx<WriteRow>`
         insert into tms_writes (tenant_id, shipment_id, conversation_id, proposal_id, kind, step, body, body_hash)
         values (${conv.tenant_id}, ${conv.shipment_id}, ${a.conversationId}, ${a.proposalId}, ${action.kind}, ${i + 1},
@@ -149,7 +152,7 @@ export async function acceptProposal(
         returning id, shipment_id, kind, step, body, status, attempts`;
       writes.push(w!);
     }
-    await tx`update conversations set state = 'writing', updated_at = now() where id = ${a.conversationId}`;
+    if (writes.length) await tx`update conversations set state = 'writing', updated_at = now() where id = ${a.conversationId}`;
     await insertEvent(tx, {
       tenantId: conv.tenant_id, shipmentId: conv.shipment_id, conversationId: a.conversationId,
       type: 'customer_confirmed', actor: 'customer', data: { proposal_id: a.proposalId },
@@ -171,7 +174,7 @@ export async function insertOptOutWrite(
   return row!.id;
 }
 
-export async function markWriteSending(db: Db, writeId: string, fence: number): Promise<void> {
+export async function markWriteSending(db: Db, writeId: string, fence: number | null): Promise<void> {
   await db`
     update tms_writes
     set status = 'sending', attempts = attempts + 1, lock_fence = ${fence}, first_sent_at = coalesce(first_sent_at, now())
@@ -180,6 +183,148 @@ export async function markWriteSending(db: Db, writeId: string, fence: number): 
 
 export async function cancelWrite(db: Db, writeId: string): Promise<void> {
   await db`update tms_writes set status = 'cancelled', finished_at = now() where id = ${writeId}`;
+}
+
+export type OutboxRow = WriteRow & {
+  tenant_id: string;
+  conversation_id: string | null;
+  proposal_id: string | null;
+  awb: string;
+  first_sent_at: Date | null;
+};
+
+export async function getWrite(db: Db, writeId: string): Promise<OutboxRow | undefined> {
+  const [row] = await db<OutboxRow>`
+    select w.id, w.tenant_id, w.shipment_id, w.conversation_id, w.proposal_id, w.kind, w.step, w.body, w.status,
+      w.attempts, w.first_sent_at, s.awb
+    from tms_writes w join shipments s on s.id = w.shipment_id
+    where w.id = ${writeId}`;
+  return row;
+}
+
+export async function shipmentWrites(db: Db, shipmentId: string) {
+  return db<{ id: string; kind: WriteKind; body: Record<string, unknown>; status: string; attempts: number; finished_at: Date | null; created_at: Date }>`
+    select id, kind, body, status, attempts, finished_at, created_at
+    from tms_writes where shipment_id = ${shipmentId} order by created_at, step`;
+}
+
+// Saves the outcome of one try. With a lease, only the current holder may save (section 4.6),
+// and the shipment row is locked so a new "yes" cannot slip in while a write turns needs_human.
+export async function saveWriteResult(
+  db: Db,
+  r: {
+    writeId: string;
+    lease: { holder: string; fence: number } | null;
+    status: 'queued' | 'unknown' | 'confirmed' | 'rejected' | 'needs_human';
+    confirmedBy?: 'response' | 'retry' | 'readback' | null;
+    lastHttp?: number | null;
+    lastError?: string | null;
+    tmsResponse?: unknown;
+    nextAttemptAt?: Date | null;
+    undoAttempt?: boolean;
+  },
+): Promise<boolean> {
+  const final = ['confirmed', 'rejected', 'needs_human'].includes(r.status);
+  const undo = r.undoAttempt ? 1 : 0;
+  const response = r.tmsResponse === undefined ? null : json(r.tmsResponse);
+  return db.begin(async (tx) => {
+    await tx`select 1 from shipments s join tms_writes w on w.shipment_id = s.id where w.id = ${r.writeId} for update of s`;
+    const rows = r.lease
+      ? await tx`
+          update tms_writes w set status = ${r.status}, confirmed_by = ${r.confirmedBy ?? null},
+            last_http = coalesce(${r.lastHttp ?? null}::int, w.last_http), last_error = coalesce(${r.lastError ?? null}::text, w.last_error),
+            tms_response = coalesce(${response}::text::jsonb, w.tms_response), next_attempt_at = ${r.nextAttemptAt ?? null},
+            attempts = w.attempts - ${undo}, finished_at = case when ${final} then now() else null end
+          from shipment_locks l
+          where w.id = ${r.writeId} and l.shipment_id = w.shipment_id and l.holder = ${r.lease.holder} and l.fence = ${r.lease.fence}
+          returning w.id`
+      : await tx`
+          update tms_writes w set status = ${r.status}, confirmed_by = ${r.confirmedBy ?? null},
+            last_http = coalesce(${r.lastHttp ?? null}::int, w.last_http), last_error = coalesce(${r.lastError ?? null}::text, w.last_error),
+            tms_response = coalesce(${response}::text::jsonb, w.tms_response), next_attempt_at = ${r.nextAttemptAt ?? null},
+            attempts = w.attempts - ${undo}, finished_at = case when ${final} then now() else null end
+          where w.id = ${r.writeId}
+          returning w.id`;
+    return rows.length === 1;
+  });
+}
+
+// Keeps our copy of the shipment in step with what the TMS confirmed.
+export async function updateShipmentFromTms(
+  db: Db,
+  shipmentId: string,
+  kind: WriteKind,
+  body: Record<string, unknown>,
+  tms: { status: string; payment_mode: string },
+): Promise<void> {
+  await db`update shipments set tms_status = ${tms.status}, payment_mode = ${tms.payment_mode}, updated_at = now() where id = ${shipmentId}`;
+  if (kind === 'reattempt') {
+    await db`update shipments set booked_date = ${String(body.date)}::date, booked_slot = ${String(body.slot)} where id = ${shipmentId}`;
+  }
+  if (kind === 'address') {
+    await db`update shipments set line1 = ${String(body.line1)}, landmark = ${body.landmark ? String(body.landmark) : null},
+      pincode = ${String(body.pincode)} where id = ${shipmentId}`;
+  }
+}
+
+// ---------- locks (section 4.6) ----------
+
+// One row back means we hold the lock; null means someone else does.
+export async function takeLease(db: Db, shipmentId: string, holder: string): Promise<number | null> {
+  const [row] = await db<{ fence: number }>`
+    insert into shipment_locks (shipment_id, holder, expires_at)
+    values (${shipmentId}, ${holder}, now() + interval '20 seconds')
+    on conflict (shipment_id) do update
+      set holder = excluded.holder, fence = shipment_locks.fence + 1, expires_at = excluded.expires_at
+      where shipment_locks.expires_at < now()
+    returning fence::int as fence`;
+  return row?.fence ?? null;
+}
+
+export async function renewLease(db: Db, shipmentId: string, holder: string, fence: number): Promise<boolean> {
+  const rows = await db`
+    update shipment_locks set expires_at = now() + interval '20 seconds'
+    where shipment_id = ${shipmentId} and holder = ${holder} and fence = ${fence} returning 1`;
+  return rows.length === 1;
+}
+
+export async function releaseLease(db: Db, shipmentId: string, holder: string, fence: number): Promise<void> {
+  await db`update shipment_locks set expires_at = now() where shipment_id = ${shipmentId} and holder = ${holder} and fence = ${fence}`;
+}
+
+// ---------- conversations, proposals, settings, opt-outs ----------
+
+export async function lockConversation(db: Db, conversationId: string) {
+  const [row] = await db<{ tenant_id: string; shipment_id: string }>`
+    select tenant_id, shipment_id from conversations where id = ${conversationId} for update`;
+  return row;
+}
+
+export async function lockShipment(db: Db, shipmentId: string): Promise<void> {
+  await db`select 1 from shipments where id = ${shipmentId} for update`;
+}
+
+export async function getProposal(db: Db, proposalId: string) {
+  const [row] = await db<{ status: string; actions: Action[]; conversation_id: string }>`
+    select status, actions, conversation_id from proposals where id = ${proposalId}`;
+  return row;
+}
+
+export async function getSetting<T>(db: Db, key: string): Promise<T | undefined> {
+  const [row] = await db<{ value: T }>`select value from app_settings where key = ${key}`;
+  return row?.value;
+}
+
+// Saves an opt-out for the shipment's phone in its tenant. Does nothing without a phone hash.
+export async function saveOptOutForShipment(db: Db, shipmentId: string, conversationId: string | null): Promise<void> {
+  await db`
+    insert into opt_outs (tenant_id, phone_hash, conversation_id)
+    select tenant_id, phone_hash, ${conversationId}::uuid from shipments where id = ${shipmentId} and phone_hash is not null
+    on conflict (tenant_id, phone_hash) do nothing`;
+}
+
+export async function setTenantKeyStatus(db: Db, tenantId: string, status: 'ok' | 'rejected'): Promise<void> {
+  await db`update tenants set key_status = ${status} where id = ${tenantId}`;
 }
 
 // ---------- the timeline ----------
