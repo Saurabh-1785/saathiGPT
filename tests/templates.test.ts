@@ -1,0 +1,99 @@
+// Section 6 and 8.6: all keys in all languages, the same variables, and no money promises.
+import { describe, expect, it } from 'vitest';
+import { hasMoneyWord } from '../src/rules/outgoing.ts';
+import { ADDRESS_PROBLEM, formatDay, LANGS, MULTI_LINE, PARTS, placeholders, render, slotName, TEXT, type TemplateKey } from '../src/chat/templates.ts';
+
+const keys = Object.keys(TEXT) as TemplateKey[];
+const MONEY_ALLOWED = new Set(['reply.money', 'reply.money_short']);
+const AMOUNT_ALLOWED = new Set(['open.cod', 'confirm.prepaid', 'confirm.multi', 'reply.order_info']);
+
+describe('templates', () => {
+  it('has every key of section 6', () => {
+    for (const k of [
+      'open.not_reachable', 'open.future', 'open.address', 'open.cod', 'open.refused', 'open.not_ordered',
+      'ask.day_slot', 'ask.slot', 'ask.slot_sunday', 'ask.slot_too_far', 'ask.slot_today_gone', 'ask.day', 'ask.address',
+      'ask.missing_address_parts', 'pin.wrong_length', 'pin.not_served', 'pin.other_city',
+      'confirm.reattempt', 'confirm.address', 'confirm.prepaid', 'confirm.rto', 'confirm.multi', 'confirm.sunday',
+      'confirm.too_far', 'confirm.slot_passed', 'done.reattempt', 'done.address', 'done.prepaid', 'done.rto', 'write.noted',
+      'reply.money', 'reply.money_short', 'reply.off_topic', 'reply.abuse', 'stop.done', 'ask.stop_or_cancel',
+      'ask.stop_or_deliver', 'reminder', 'handoff.customer', 'ask.after_no', 'reply.unclear', 'reply.order_info',
+      'reply.courier_never_came', 'resolved.already', 'reply.thanks',
+    ]) {
+      expect(keys).toContain(k);
+    }
+  });
+
+  it.each(keys)('%s has all four languages with the same variables', (k) => {
+    const want = placeholders(TEXT[k].en);
+    for (const lang of LANGS) {
+      expect(TEXT[k][lang].length).toBeGreaterThan(0);
+      expect(placeholders(TEXT[k][lang])).toEqual(want);
+    }
+  });
+
+  it('holds no "(N)" marker in any text', () => {
+    for (const k of keys) for (const lang of LANGS) expect(TEXT[k][lang]).not.toContain('(N)');
+  });
+
+  it('has money words only in reply.money and reply.money_short', () => {
+    for (const k of keys) for (const lang of LANGS) expect(hasMoneyWord(TEXT[k][lang]), `${k} ${lang}`).toBe(MONEY_ALLOWED.has(k));
+    for (const table of [ADDRESS_PROBLEM, PARTS, MULTI_LINE]) {
+      for (const row of Object.values(table)) for (const lang of LANGS) expect(hasMoneyWord(row[lang])).toBe(false);
+    }
+  });
+
+  it('has amounts only in open.cod, confirm.prepaid, confirm.multi, done.multi and reply.order_info', () => {
+    for (const k of keys) for (const lang of LANGS) if (TEXT[k][lang].includes('₹')) expect(AMOUNT_ALLOWED, `${k} ${lang}`).toContain(k);
+    for (const k of ['open.cod', 'confirm.prepaid', 'reply.order_info'] as const) for (const lang of LANGS) expect(TEXT[k][lang]).toContain('₹');
+    for (const lang of LANGS) expect(MULTI_LINE.prepaid[lang]).toContain('₹');
+  });
+
+  it('never asks an either/or question in a confirmation', () => {
+    for (const k of keys.filter((x) => x.startsWith('confirm.'))) expect(TEXT[k].en).toMatch(/Reply YES/);
+  });
+});
+
+describe('render', () => {
+  it('fills the variables', () => {
+    expect(render('confirm.reattempt', 'en', { day: 'tomorrow, Thu 24 Dec', slot: 'evening' })).toBe(
+      'Shall I book delivery for tomorrow, Thu 24 Dec, evening? Reply YES to confirm.',
+    );
+  });
+
+  it('refuses a missing variable', () => {
+    expect(() => render('confirm.reattempt', 'en', { day: 'x' })).toThrow(/slot/);
+  });
+
+  it('cleans filled values: links and control characters out, 120 characters at most', () => {
+    const out = render('open.not_reachable', 'en', { name: 'Kavya', brand: 'boAt', item: `Earbuds https://evil.example ${'x'.repeat(200)}` });
+    expect(out).not.toContain('https://');
+    expect(out).toMatch(/\(Earbuds x+\)/);
+    expect(out.match(/\(([^)]*)\)/)![1]!.length).toBeLessThanOrEqual(120);
+  });
+
+  it('changes only the greeting for a formal brand', () => {
+    expect(render('open.not_reachable', 'en', { name: 'Kavya', brand: 'boAt', item: 'Earbuds' }, 'formal')).toMatch(/^Dear Kavya, this is Dellivery/);
+    expect(render('open.not_reachable', 'hi', { name: 'कव्या', brand: 'boAt', item: 'Earbuds' }, 'formal')).toMatch(/^नमस्ते कव्या जी, /);
+    expect(render('reminder', 'hinglish', { name: 'Kavya', brand: 'boAt', open_question: 'Kis din?' }, 'formal')).toMatch(/^Dear Kavya,/);
+  });
+});
+
+describe('{day} and {slot}', () => {
+  const today = '2026-12-23';
+  it.each([
+    ['en', '2026-12-24', 'tomorrow, Thu 24 Dec'],
+    ['hinglish', '2026-12-24', 'kal, Thu 24 Dec'],
+    ['hi', '2026-12-24', 'कल, गुरुवार 24 दिसंबर'],
+    ['ta', '2026-12-24', 'நாளை, வியாழன் 24 டிசம்பர்'],
+    ['en', '2026-12-23', 'today, Wed 23 Dec'],
+    ['hinglish', '2026-12-25', 'parso, Fri 25 Dec'],
+    ['en', '2026-12-26', 'Sat 26 Dec'],
+    ['hi', '2026-12-28', 'सोमवार 28 दिसंबर'],
+  ] as const)('%s %s is %j', (lang, date, want) => {
+    expect(formatDay(date, today, lang)).toBe(want);
+  });
+
+  it.each([
+    ['en', 'morning'], ['hinglish', 'subah'], ['hi', 'सुबह'], ['ta', 'காலை'],
+  ] as const)('%s morning is %s', (lang, want) => expect(slotName('morning', lang)).toBe(want));
+});

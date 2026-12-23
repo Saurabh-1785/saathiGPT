@@ -85,6 +85,13 @@ describe('8.2 what the customer says', () => {
     expect(plan(off(1), slot('none'))).toEqual({ template: 'ask.slot', date: '2026-12-24' });
   });
 
+  it('today with no slot, when every slot today is closed: the next valid day, noted for ask.slot_today_gone', () => {
+    expect(plan(off(0), slot('none'), at('2026-12-23T16:30:00+05:30'))).toEqual({ template: 'ask.slot', date: '2026-12-24', note: 'today_gone' });
+    expect(plan(off(0), slot('none'), at('2026-12-26T17:00:00+05:30'))).toEqual({ template: 'ask.slot', date: '2026-12-28', note: 'today_gone' });
+    // While a slot is still open today, today stays.
+    expect(plan(off(0), slot('none'))).toEqual({ template: 'ask.slot', date: '2026-12-23' });
+  });
+
   it('too far without a slot keeps the last valid day and asks for the slot', () => {
     expect(plan(off(7), slot('none'))).toEqual({ template: 'ask.slot', date: '2026-12-26', note: 'too_far' });
   });

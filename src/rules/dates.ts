@@ -25,7 +25,8 @@ export const DEFAULT_CLOSES: SlotCloses = { morning: 9, afternoon: 12, evening: 
 
 export type Plan =
   | { template: 'confirm.reattempt' | 'confirm.sunday' | 'confirm.too_far' | 'confirm.slot_passed'; date: string; slot: Slot }
-  | { template: 'ask.slot'; date: string; note?: 'too_far' | 'sunday' }
+  // The note says why the day changed: ask.slot_too_far, ask.slot_sunday or ask.slot_today_gone.
+  | { template: 'ask.slot'; date: string; note?: 'too_far' | 'sunday' | 'today_gone' }
   | { template: 'ask.day'; slot: Slot }
   | { template: 'ask.day_slot' };
 
@@ -128,7 +129,12 @@ export function planBooking(day: DayAsked, time: TimeAsked, at: Date, closes: Sl
     }
   }
 
-  if (wanted === null || wanted === 'unclear') return note ? { template: 'ask.slot', date, note } : { template: 'ask.slot', date };
+  if (wanted === null || wanted === 'unclear') {
+    if (!note && date === today && !SLOTS.some((sl) => isSlotOpen(date!, sl, at, closes))) {
+      return { template: 'ask.slot', date: valid.find((d) => d > today)!, note: 'today_gone' };
+    }
+    return note ? { template: 'ask.slot', date, note } : { template: 'ask.slot', date };
+  }
 
   // "Any time" on that day: the first open slot, which is morning on any later day.
   const slot: Slot = wanted === 'any' ? (SLOTS.find((s) => isSlotOpen(date!, s, at, closes)) ?? 'morning') : wanted;
