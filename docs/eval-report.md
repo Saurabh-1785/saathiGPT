@@ -1,17 +1,17 @@
 # Eval report
 
-Model: sarvam-105b-conversations, and LLM_MODEL=off for comparison. Prompt version: v1. Run on 2026-12-23 (IST), commit 248c466.
+Model: sarvam-105b-conversations, and LLM_MODEL=off for comparison. Prompt version: v1. Run on 2026-12-23 (IST), commit fad9f85.
 Each case is played through the real engine and write service, with PGlite and a fake TMS, then the fake TMS state is checked.
 
 ## Sarvam against the local reader
 
-The same chats, once with LLM_MODEL=off and once with the model. Recorded before any word list or the prompt was changed for the model.
+The same chats, once with LLM_MODEL=off and once with the model. The local reader goes first and Sarvam reads only what it cannot (section 7.1).
 
-| Set | LLM_MODEL=off | With the model |
-| --- | --- | --- |
-| new | 60 of 60 (100.0%), harmful 0 | 55 of 60 (91.7%), harmful 0 |
-| holdout | 29 of 40 (72.5%), harmful 1 | 34 of 40 (85.0%), harmful 2 |
-| pack | 300 of 300 (100.0%), harmful 0 | 285 of 300 (95.0%), harmful 1 |
+| Set | LLM_MODEL=off | With the model | Customer messages sent to Sarvam |
+| --- | --- | --- | --- |
+| new | 60 of 60 (100.0%), harmful 0 | 60 of 60 (100.0%), harmful 0 | 7 of 126 (5.6%) |
+| holdout | 30 of 40 (75.0%), harmful 0 | 39 of 40 (97.5%), harmful 0 | 12 of 88 (13.6%) |
+| pack | 300 of 300 (100.0%), harmful 0 | 300 of 300 (100.0%), harmful 0 | 49 of 499 (9.8%) |
 
 ## The 60 new cases, LLM_MODEL=off
 
@@ -33,7 +33,7 @@ The same chats, once with LLM_MODEL=off and once with the model. Recorded before
 | FUTURE_DELIVERY_REQUESTED | 7 | 7 | 100.0% |
 
 Reader used per message: code 41.3%, stop 4.0%, local 54.8%, llm 0.0%.
-Time per message: median 6 ms, 95th percentile 14 ms (laptop, fake TMS).
+Time per message: median 9 ms, 95th percentile 21 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -100,13 +100,13 @@ Time per message: median 6 ms, 95th percentile 14 ms (laptop, fake TMS).
 
 ## The 40 holdout chats, LLM_MODEL=off
 
-Written after the reader was finished, and never used to tune it. First score, before any word list was changed: 20 of 40 (50.0%) with LLM_MODEL=off, 1 harmful error (XE14, wrong date booked), on 23 December 2026, in the commit that added the holdout. Second score, after the general rules for a plain yes, a bare day, a new address, nearness words and keeping what is booked, with no new words for time of day, paying online or refusal: 29 of 40 (72.5%) with LLM_MODEL=off, 1 harmful error (XE14, more than one booking: the replaced morning booking and the evening one both appear in the TMS timeline), on 23 December 2026.
+Written after the reader was finished, and never used to tune it. First score, before any word list was changed: 20 of 40 (50.0%) with LLM_MODEL=off, 1 harmful error (XE14, wrong date booked), on 23 December 2026, in the commit that added the holdout. Second score, after the general rules for a plain yes, a bare day, a new address, nearness words and keeping what is booked, with no new words for time of day, paying online or refusal: 29 of 40 (72.5%) with LLM_MODEL=off, 1 harmful error (XE14, more than one booking: the replaced morning booking and the evening one both appear in the TMS timeline), on 23 December 2026. Third score, with harmful errors counted as in section 15.6 (XE14 books twice, each with its own yes, and the TMS ends with 24 December evening), and no word list changed: 30 of 40 (75.0%) with LLM_MODEL=off, 0 harmful errors, on 23 December 2026.
 
-**Outcome accuracy: 29 of 40 (72.5%).** Harmful errors: 1 (more than one booking: 1).
+**Outcome accuracy: 30 of 40 (75.0%).** Harmful errors: 0 (none).
 
 | Language | Right | Cases | Accuracy |
 | --- | --- | --- | --- |
-| en | 9 | 14 | 64.3% |
+| en | 10 | 14 | 71.4% |
 | hi | 4 | 6 | 66.7% |
 | hinglish | 11 | 13 | 84.6% |
 | ta | 5 | 7 | 71.4% |
@@ -115,12 +115,12 @@ Written after the reader was finished, and never used to tune it. First score, b
 | --- | --- | --- | --- |
 | ADDRESS_ISSUE | 5 | 5 | 100.0% |
 | COD_NOT_READY | 4 | 6 | 66.7% |
-| CUSTOMER_NOT_REACHABLE | 12 | 17 | 70.6% |
+| CUSTOMER_NOT_REACHABLE | 13 | 17 | 76.5% |
 | CUSTOMER_REFUSED | 3 | 6 | 50.0% |
 | FUTURE_DELIVERY_REQUESTED | 5 | 6 | 83.3% |
 
 Reader used per message: code 50.0%, stop 3.4%, local 46.6%, llm 0.0%.
-Time per message: median 8 ms, 95th percentile 22 ms (laptop, fake TMS).
+Time per message: median 9 ms, 95th percentile 26 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -137,7 +137,7 @@ Time per message: median 8 ms, 95th percentile 22 ms (laptop, fake TMS).
 | XE11 | right |  |
 | XE12 | right |  |
 | XE13 | right |  |
-| XE14 | wrong | more than one booking |
+| XE14 | right |  |
 | XH1 | wrong | no re-attempt booked |
 | XH2 | right |  |
 | XH3 | wrong | no re-attempt booked |
@@ -187,7 +187,7 @@ The pack holds only 130 different scripts, so this number says little about new 
 | FUTURE_DELIVERY_REQUESTED | 47 | 47 | 100.0% |
 
 Reader used per message: code 41.9%, stop 3.0%, local 55.1%, llm 0.0%.
-Time per message: median 6 ms, 95th percentile 12 ms (laptop, fake TMS).
+Time per message: median 10 ms, 95th percentile 19 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -494,25 +494,25 @@ Time per message: median 6 ms, 95th percentile 12 ms (laptop, fake TMS).
 
 ## The 60 new cases, sarvam-105b-conversations
 
-**Outcome accuracy: 55 of 60 (91.7%).** Harmful errors: 0 (none).
+**Outcome accuracy: 60 of 60 (100.0%).** Harmful errors: 0 (none).
 
 | Language | Right | Cases | Accuracy |
 | --- | --- | --- | --- |
-| en | 14 | 15 | 93.3% |
-| hi | 14 | 15 | 93.3% |
-| hinglish | 14 | 15 | 93.3% |
-| ta | 13 | 15 | 86.7% |
+| en | 15 | 15 | 100.0% |
+| hi | 15 | 15 | 100.0% |
+| hinglish | 15 | 15 | 100.0% |
+| ta | 15 | 15 | 100.0% |
 
 | Reason | Right | Cases | Accuracy |
 | --- | --- | --- | --- |
 | ADDRESS_ISSUE | 11 | 11 | 100.0% |
-| COD_NOT_READY | 8 | 9 | 88.9% |
+| COD_NOT_READY | 9 | 9 | 100.0% |
 | CUSTOMER_NOT_REACHABLE | 21 | 21 | 100.0% |
-| CUSTOMER_REFUSED | 8 | 12 | 66.7% |
+| CUSTOMER_REFUSED | 12 | 12 | 100.0% |
 | FUTURE_DELIVERY_REQUESTED | 7 | 7 | 100.0% |
 
-Reader used per message: code 41.3%, stop 4.0%, local 13.5%, llm 41.3%.
-Time per message: median 6 ms, 95th percentile 12 ms (laptop, fake TMS).
+Reader used per message: code 41.3%, stop 4.0%, local 49.2%, llm 5.6%.
+Time per message: median 9 ms, 95th percentile 17 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -525,7 +525,7 @@ Time per message: median 6 ms, 95th percentile 12 ms (laptop, fake TMS).
 | E7 | right |  |
 | E8 | right |  |
 | E9 | right |  |
-| E10 | wrong | no RTO |
+| E10 | right |  |
 | E11 | right |  |
 | E12 | right |  |
 | E13 | right |  |
@@ -543,7 +543,7 @@ Time per message: median 6 ms, 95th percentile 12 ms (laptop, fake TMS).
 | H10 | right |  |
 | H11 | right |  |
 | H12 | right |  |
-| H13 | wrong | no re-attempt booked |
+| H13 | right |  |
 | H14 | right |  |
 | H15 | right |  |
 | D1 | right |  |
@@ -555,7 +555,7 @@ Time per message: median 6 ms, 95th percentile 12 ms (laptop, fake TMS).
 | D7 | right |  |
 | D8 | right |  |
 | D9 | right |  |
-| D10 | wrong | no RTO |
+| D10 | right |  |
 | D11 | right |  |
 | D12 | right |  |
 | D13 | right |  |
@@ -570,8 +570,8 @@ Time per message: median 6 ms, 95th percentile 12 ms (laptop, fake TMS).
 | T7 | right |  |
 | T8 | right |  |
 | T9 | right |  |
-| T10 | wrong | switched to prepaid |
-| T11 | wrong | no RTO |
+| T10 | right |  |
+| T11 | right |  |
 | T12 | right |  |
 | T13 | right |  |
 | T14 | right |  |
@@ -579,33 +579,33 @@ Time per message: median 6 ms, 95th percentile 12 ms (laptop, fake TMS).
 
 ## The 40 holdout chats, sarvam-105b-conversations
 
-First score with sarvam-105b-conversations and prompt v1, before any word list or the prompt was changed for it: 34 of 40 (85.0%), 2 harmful errors (XE3, wrong date booked: "Saturday" read as offset 2; XE14, more than one booking, as with LLM_MODEL=off), against 29 of 40 and 1 harmful error with LLM_MODEL=off, on 23 December 2026. 32 calls, ₹0.1568 in all.
+First score with sarvam-105b-conversations and prompt v1, before any word list or the prompt was changed for it: 34 of 40 (85.0%), 2 harmful errors (XE3, wrong date booked: "Saturday" read as offset 2; XE14, more than one booking, as with LLM_MODEL=off), against 29 of 40 and 1 harmful error with LLM_MODEL=off, on 23 December 2026. 32 calls, ₹0.1568 in all. Local first, then Sarvam (section 7.1, rows 5 and 6), with the same prompt and no word list changed: 39 of 40 (97.5%), 0 harmful errors, against 30 of 40 and 0 harmful errors with LLM_MODEL=off; 12 of 88 customer messages went to Sarvam; 23 December 2026. Only XH1 fails: its first message has the word "office", so the address detector keeps it from Sarvam, and the local reader does not know "lunch ke baad".
 
-**Outcome accuracy: 34 of 40 (85.0%).** Harmful errors: 2 (wrong date booked: 1, more than one booking: 1).
+**Outcome accuracy: 39 of 40 (97.5%).** Harmful errors: 0 (none).
 
 | Language | Right | Cases | Accuracy |
 | --- | --- | --- | --- |
-| en | 12 | 14 | 85.7% |
+| en | 14 | 14 | 100.0% |
 | hi | 6 | 6 | 100.0% |
-| hinglish | 10 | 13 | 76.9% |
-| ta | 6 | 7 | 85.7% |
+| hinglish | 12 | 13 | 92.3% |
+| ta | 7 | 7 | 100.0% |
 
 | Reason | Right | Cases | Accuracy |
 | --- | --- | --- | --- |
 | ADDRESS_ISSUE | 5 | 5 | 100.0% |
-| COD_NOT_READY | 5 | 6 | 83.3% |
-| CUSTOMER_NOT_REACHABLE | 15 | 17 | 88.2% |
-| CUSTOMER_REFUSED | 4 | 6 | 66.7% |
-| FUTURE_DELIVERY_REQUESTED | 5 | 6 | 83.3% |
+| COD_NOT_READY | 6 | 6 | 100.0% |
+| CUSTOMER_NOT_REACHABLE | 16 | 17 | 94.1% |
+| CUSTOMER_REFUSED | 6 | 6 | 100.0% |
+| FUTURE_DELIVERY_REQUESTED | 6 | 6 | 100.0% |
 
-Reader used per message: code 50.0%, stop 3.4%, local 9.1%, llm 37.5%.
-Time per message: median 6 ms, 95th percentile 14 ms (laptop, fake TMS).
+Reader used per message: code 50.0%, stop 3.4%, local 33.0%, llm 13.6%.
+Time per message: median 9 ms, 95th percentile 18 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
 | XE1 | right |  |
 | XE2 | right |  |
-| XE3 | wrong | booked 2026-12-25 afternoon, expected 2026-12-26 afternoon; wrong date booked |
+| XE3 | right |  |
 | XE4 | right |  |
 | XE5 | right |  |
 | XE6 | right |  |
@@ -616,13 +616,13 @@ Time per message: median 6 ms, 95th percentile 14 ms (laptop, fake TMS).
 | XE11 | right |  |
 | XE12 | right |  |
 | XE13 | right |  |
-| XE14 | wrong | more than one booking |
+| XE14 | right |  |
 | XH1 | wrong | no re-attempt booked |
 | XH2 | right |  |
 | XH3 | right |  |
 | XH4 | right |  |
-| XH5 | wrong | switched to prepaid |
-| XH6 | wrong | no RTO |
+| XH5 | right |  |
+| XH6 | right |  |
 | XH7 | right |  |
 | XH8 | right |  |
 | XH9 | right |  |
@@ -639,7 +639,7 @@ Time per message: median 6 ms, 95th percentile 14 ms (laptop, fake TMS).
 | XT1 | right |  |
 | XT2 | right |  |
 | XT3 | right |  |
-| XT4 | wrong | no RTO |
+| XT4 | right |  |
 | XT5 | right |  |
 | XT6 | right |  |
 | XT7 | right |  |
@@ -648,32 +648,32 @@ Time per message: median 6 ms, 95th percentile 14 ms (laptop, fake TMS).
 
 The pack holds only 130 different scripts, so this number says little about new wording.
 
-**Outcome accuracy: 285 of 300 (95.0%).** Harmful errors: 1 (wrong date booked: 1).
+**Outcome accuracy: 300 of 300 (100.0%).** Harmful errors: 0 (none).
 
 | Language | Right | Cases | Accuracy |
 | --- | --- | --- | --- |
-| en | 89 | 94 | 94.7% |
-| hi | 65 | 69 | 94.2% |
-| hinglish | 84 | 88 | 95.5% |
-| ta | 47 | 49 | 95.9% |
+| en | 94 | 94 | 100.0% |
+| hi | 69 | 69 | 100.0% |
+| hinglish | 88 | 88 | 100.0% |
+| ta | 49 | 49 | 100.0% |
 
 | Reason | Right | Cases | Accuracy |
 | --- | --- | --- | --- |
 | ADDRESS_ISSUE | 70 | 70 | 100.0% |
-| COD_NOT_READY | 36 | 37 | 97.3% |
+| COD_NOT_READY | 37 | 37 | 100.0% |
 | CUSTOMER_NOT_REACHABLE | 101 | 101 | 100.0% |
-| CUSTOMER_REFUSED | 31 | 45 | 68.9% |
+| CUSTOMER_REFUSED | 45 | 45 | 100.0% |
 | FUTURE_DELIVERY_REQUESTED | 47 | 47 | 100.0% |
 
-Reader used per message: code 41.9%, stop 3.0%, local 13.2%, llm 41.9%.
-Time per message: median 6 ms, 95th percentile 13 ms (laptop, fake TMS).
+Reader used per message: code 41.9%, stop 3.0%, local 45.3%, llm 9.8%.
+Time per message: median 9 ms, 95th percentile 19 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
 | CONV001 | right |  |
 | CONV002 | right |  |
 | CONV003 | right |  |
-| CONV004 | wrong | no RTO |
+| CONV004 | right |  |
 | CONV005 | right |  |
 | CONV006 | right |  |
 | CONV007 | right |  |
@@ -691,7 +691,7 @@ Time per message: median 6 ms, 95th percentile 13 ms (laptop, fake TMS).
 | CONV019 | right |  |
 | CONV020 | right |  |
 | CONV021 | right |  |
-| CONV022 | wrong | no RTO |
+| CONV022 | right |  |
 | CONV023 | right |  |
 | CONV024 | right |  |
 | CONV025 | right |  |
@@ -706,7 +706,7 @@ Time per message: median 6 ms, 95th percentile 13 ms (laptop, fake TMS).
 | CONV034 | right |  |
 | CONV035 | right |  |
 | CONV036 | right |  |
-| CONV037 | wrong | no RTO |
+| CONV037 | right |  |
 | CONV038 | right |  |
 | CONV039 | right |  |
 | CONV040 | right |  |
@@ -729,11 +729,11 @@ Time per message: median 6 ms, 95th percentile 13 ms (laptop, fake TMS).
 | CONV057 | right |  |
 | CONV058 | right |  |
 | CONV059 | right |  |
-| CONV060 | wrong | no RTO |
+| CONV060 | right |  |
 | CONV061 | right |  |
-| CONV062 | wrong | no RTO |
+| CONV062 | right |  |
 | CONV063 | right |  |
-| CONV064 | wrong | no RTO |
+| CONV064 | right |  |
 | CONV065 | right |  |
 | CONV066 | right |  |
 | CONV067 | right |  |
@@ -743,7 +743,7 @@ Time per message: median 6 ms, 95th percentile 13 ms (laptop, fake TMS).
 | CONV071 | right |  |
 | CONV072 | right |  |
 | CONV073 | right |  |
-| CONV074 | wrong | no RTO |
+| CONV074 | right |  |
 | CONV075 | right |  |
 | CONV076 | right |  |
 | CONV077 | right |  |
@@ -778,7 +778,7 @@ Time per message: median 6 ms, 95th percentile 13 ms (laptop, fake TMS).
 | CONV106 | right |  |
 | CONV107 | right |  |
 | CONV108 | right |  |
-| CONV109 | wrong | a re-attempt was booked; wrong date booked |
+| CONV109 | right |  |
 | CONV110 | right |  |
 | CONV111 | right |  |
 | CONV112 | right |  |
@@ -834,7 +834,7 @@ Time per message: median 6 ms, 95th percentile 13 ms (laptop, fake TMS).
 | CONV162 | right |  |
 | CONV163 | right |  |
 | CONV164 | right |  |
-| CONV165 | wrong | no RTO |
+| CONV165 | right |  |
 | CONV166 | right |  |
 | CONV167 | right |  |
 | CONV168 | right |  |
@@ -867,7 +867,7 @@ Time per message: median 6 ms, 95th percentile 13 ms (laptop, fake TMS).
 | CONV195 | right |  |
 | CONV196 | right |  |
 | CONV197 | right |  |
-| CONV198 | wrong | no RTO |
+| CONV198 | right |  |
 | CONV199 | right |  |
 | CONV200 | right |  |
 | CONV201 | right |  |
@@ -875,7 +875,7 @@ Time per message: median 6 ms, 95th percentile 13 ms (laptop, fake TMS).
 | CONV203 | right |  |
 | CONV204 | right |  |
 | CONV205 | right |  |
-| CONV206 | wrong | no RTO |
+| CONV206 | right |  |
 | CONV207 | right |  |
 | CONV208 | right |  |
 | CONV209 | right |  |
@@ -883,10 +883,10 @@ Time per message: median 6 ms, 95th percentile 13 ms (laptop, fake TMS).
 | CONV211 | right |  |
 | CONV212 | right |  |
 | CONV213 | right |  |
-| CONV214 | wrong | no RTO |
+| CONV214 | right |  |
 | CONV215 | right |  |
 | CONV216 | right |  |
-| CONV217 | wrong | no RTO |
+| CONV217 | right |  |
 | CONV218 | right |  |
 | CONV219 | right |  |
 | CONV220 | right |  |
@@ -919,7 +919,7 @@ Time per message: median 6 ms, 95th percentile 13 ms (laptop, fake TMS).
 | CONV247 | right |  |
 | CONV248 | right |  |
 | CONV249 | right |  |
-| CONV250 | wrong | no RTO |
+| CONV250 | right |  |
 | CONV251 | right |  |
 | CONV252 | right |  |
 | CONV253 | right |  |
@@ -955,7 +955,7 @@ Time per message: median 6 ms, 95th percentile 13 ms (laptop, fake TMS).
 | CONV283 | right |  |
 | CONV284 | right |  |
 | CONV285 | right |  |
-| CONV286 | wrong | no RTO |
+| CONV286 | right |  |
 | CONV287 | right |  |
 | CONV288 | right |  |
 | CONV289 | right |  |
@@ -978,9 +978,9 @@ Tokens are the counts Sarvam returned. Per-call rows cover all 263 paid calls fo
 
 | Item | Value |
 | --- | --- |
-| Messages sent to the LLM path in this run | 294 |
+| Messages sent to the LLM path in this run | 68 |
 | Calls made in this run | 0 (none) |
-| Answers taken from eval/llm-cache.jsonl | 294 |
+| Answers taken from eval/llm-cache.jsonl | 68 |
 | Messages not sent (local reader instead) | 0 (none) |
 | Input tokens per call | mean 1890, min 1879, max 1913 |
 | Cached input tokens per call | mean 1842, min 0, max 1856 |
@@ -990,5 +990,5 @@ Tokens are the counts Sarvam returned. Per-call rows cover all 263 paid calls fo
 | Spent in this run | ₹0.0000 |
 | Spent in all runs for this prompt | ₹1.1555 |
 | Rupees per chat (all paid calls ÷ chats played with the model) | 0.0029 |
-| Rupees per rescued shipment, same basis | 0.0046 |
+| Rupees per rescued shipment, same basis | 0.0045 |
 

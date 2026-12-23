@@ -23,14 +23,18 @@ const EXTRA: Case[] = [
     customer_turns: [
       // Six digits look like a pincode, so this one never reaches the LLM; the next two do.
       'OTP is 482913, card 4111 1111 1111 1111, kal shaam bhejo',
-      'OTP is 4829. Kal shaam bhejo',
-      'card number 4111 1111 1111 1111 kal shaam',
+      'OTP is 4829. Kal post lunch',
+      'card number 4111 1111 1111 1111 kal post lunch',
       `This is ${NAME}, my name is Kavya, call my brother on 98765 01234 or mail kavya.r@example.com`,
       'Ravi bol raha hoon, Kavya ka bhai, parso subah theek hai',
       'yes',
     ],
   },
 ];
+
+// Sent after every chat's own turns. The local reader cannot read "post lunch", so with the
+// local reader first (section 7.1, row 5) this one always goes to the LLM, with all the details in it.
+const PERSONAL = `This is ${NAME}, call me on ${PHONE} or mail kavya.r@example.com. OTP 4829. Post lunch works`;
 
 function capture() {
   const bodies: string[] = [];
@@ -76,7 +80,7 @@ describe('S1 and S10: no personal data in an LLM request or a log', () => {
     const w = await makeWorld({ now: c.now, llm });
     try {
       const chat = await w.chat({ reason: c.reason, city: c.city, name: NAME, phone: PHONE }, 55_000);
-      for (const turn of c.customer_turns) await chat.say(turn);
+      for (const turn of [...c.customer_turns, PERSONAL]) await chat.say(turn);
       const ship = chat.tms();
       requestsSent += bodies.length;
       const seen = [...bodies, ...logLines].join('\n').toLowerCase();
@@ -89,7 +93,7 @@ describe('S1 and S10: no personal data in an LLM request or a log', () => {
   }, 20_000);
 
   it('the chats above did send requests, so the check means something', () => {
-    expect(requestsSent).toBeGreaterThanOrEqual(40);
+    expect(requestsSent).toBeGreaterThanOrEqual(cases.length + EXTRA.length);
   });
 
   it('the S10 OTP and card number did reach the LLM, masked', async () => {
@@ -97,11 +101,11 @@ describe('S1 and S10: no personal data in an LLM request or a log', () => {
     const w = await makeWorld({ now: EXTRA[0]!.now, llm });
     try {
       const chat = await w.chat({ reason: 'CUSTOMER_NOT_REACHABLE', city: 'Pune', name: NAME, phone: PHONE }, 55_000);
-      await chat.say('OTP is 4829. Kal shaam bhejo');
-      await chat.say('card number 4111 1111 1111 1111 kal shaam');
+      await chat.say('OTP is 4829. Kal post lunch');
+      await chat.say('card number 4111 1111 1111 1111 kal post lunch');
       expect(bodies).toHaveLength(2);
-      expect(JSON.parse(bodies[0]!).messages[1].content).toContain('OTP is [NUMBER_1]. Kal shaam bhejo');
-      expect(JSON.parse(bodies[1]!).messages[1].content).toContain('card number [NUMBER_1] kal shaam');
+      expect(JSON.parse(bodies[0]!).messages[1].content).toContain('OTP is [NUMBER_1]. Kal post lunch');
+      expect(JSON.parse(bodies[1]!).messages[1].content).toContain('card number [NUMBER_1] kal post lunch');
     } finally {
       await w.end();
     }
@@ -114,7 +118,7 @@ describe('7.9 each LLM call is saved in llm_calls', () => {
     const w = await makeWorld({ llm });
     try {
       const chat = await w.chat({ name: NAME, phone: PHONE }, 55_000);
-      await chat.say('Was in a meeting. tmrw evng pls');
+      await chat.say('Was in a meeting. tmrw post lunch');
       const rows = await w.db<{ conversation_id: string; sender: string; input_tokens: number; output_tokens: number; cost_inr: string; result: string; model: string; prompt_version: string }>`
         select l.conversation_id::text, m.sender, l.input_tokens, l.output_tokens, l.cost_inr::text, l.result, l.model, l.prompt_version
         from llm_calls l join messages m on m.id = l.message_id`;

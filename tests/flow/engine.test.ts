@@ -424,3 +424,20 @@ describe('a plain yes outside confirming (section 8.1)', () => {
     expect(again[0]).toContain('a nearby landmark');
   });
 });
+
+describe('15.6 a confirmed change of a booking (holdout XE14)', () => {
+  it('two bookings, each with its own yes, and the TMS ends with the second one', async () => {
+    const c = await w.chat({ city: 'Pune', language: 'en' });
+    await c.say('tomorrow morning');
+    await c.say('yes');
+    await c.say('actually make it evening');
+    await c.say('yes');
+    expect(c.tms().status).toBe('REATTEMPT_SCHEDULED');
+    expect(c.tms().next_attempt).toEqual({ date: '2026-12-24', slot: 'evening' });
+    expect(bookings(c)).toHaveLength(2);
+    const [yes] = await w.db<{ n: number }>`
+      select count(*)::int as n from proposals p join messages m on m.id = p.accepted_message_id
+      where p.status = 'accepted' and m.sender = 'customer' and p.actions @> '[{"kind":"reattempt"}]'::jsonb`;
+    expect(yes!.n).toBe(2);
+  });
+});

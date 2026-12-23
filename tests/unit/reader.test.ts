@@ -1,7 +1,11 @@
 // Section 7.1: the order of checks, and when the LLM may see a message.
 import { describe, expect, it, vi } from 'vitest';
+import { readLocal } from '../../src/read/local.ts';
 import type { MaskedText } from '../../src/read/mask.ts';
-import { readMessage, type LlmReader, type ReadResult } from '../../src/read/reader.ts';
+import { normalize } from '../../src/read/words.ts';
+
+const readLocalFor = (t: string) => readLocal(normalize(t), {});
+import { mergeReads, readMessage, type LlmReader, type ReadResult } from '../../src/read/reader.ts';
 
 const llmAnswer: ReadResult = {
   source: 'llm', language: 'en', intents: ['reschedule'], day: { type: 'offset', offsetDays: 1 },
@@ -59,7 +63,7 @@ describe('7.1 order of checks', () => {
     expect(seen).toEqual([]);
   });
 
-  it('5. anything else is masked, then sent to the LLM', async () => {
+  it('6. anything else is masked, then sent to the LLM', async () => {
     const { llm, seen } = spyLlm();
     const r = await readMessage('Kavya here, call 9876543210, send it day after tomorrow', { customerNames: ['Kavya Sharma'] }, llm);
     expect(r.route).toBe('llm');
@@ -67,19 +71,21 @@ describe('7.1 order of checks', () => {
     expect(seen).toEqual(['[NAME_1] here, call [PHONE_1], send it day after tomorrow']);
   });
 
-  it('5. with no LLM (LLM_MODEL=off) the local reader answers', async () => {
+  it('6. with no LLM (LLM_MODEL=off) the local reader answers', async () => {
     const r = await readMessage('Was in a meeting. tmrw evng pls', { customerNames: [] }, null);
     expect(r.route).toBe('local');
     expect(r.result).toMatchObject({ source: 'local', intents: ['reschedule'], day: { offsetDays: 1 }, slot: 'evening' });
   });
 
-  it('5. when the LLM gives no answer, the local reader answers', async () => {
-    const { llm } = spyLlm(null);
-    const r = await readMessage('Was in a meeting. tmrw evng pls', { customerNames: [] }, llm);
+  it('6. merge rule 4: when the LLM gives no answer, the local result is used as it is', async () => {
+    const { llm, seen } = spyLlm(null);
+    const r = await readMessage('Was in a meeting. tmrw post lunch', { customerNames: [] }, llm);
+    expect(seen).toHaveLength(1);
     expect(r.route).toBe('local');
+    expect(r.result).toEqual(readLocalFor('Was in a meeting. tmrw post lunch'));
   });
 
-  it('5. when the LLM says an address is present, the message is treated as an address from then on', async () => {
+  it('6. when the LLM says an address is present, the message is treated as an address from then on', async () => {
     const { llm } = spyLlm({ ...llmAnswer, addressPresent: true });
     const r = await readMessage('deliver it where my sister lives', { customerNames: [] }, llm);
     expect(r.hasAddress).toBe(true);
@@ -90,5 +96,127 @@ describe('7.1 order of checks', () => {
   it('always gives the masked text for messages.body_masked', async () => {
     const r = await readMessage('call 9876543210', { customerNames: [] }, null);
     expect(String(r.masked)).toBe('call [PHONE_1]');
+  });
+});
+
+describe('7.1 row 5: the local reader goes first', () => {
+  it.each([
+    ['one intent with every detail it needs', 'kal shaam bhej do'],
+    ['one intent with every detail it needs, Tamil', 'நாளை மாலை அனுப்புங்கள்'],
+    ['a refusal with its reason', 'I did not order this'],
+    ['no word the local reader does not know: a bare day', 'kal'],
+    ['no word the local reader does not know: a day and a verb', 'parso bhej do'],
+  ])('%s, %j: no LLM call', async (_n, text) => {
+    const { llm, seen } = spyLlm();
+    const r = await readMessage(text, { customerNames: [] }, llm);
+    expect(seen).toEqual([]);
+    expect(r.route).toBe('local');
+    expect(r.llmCall).toBeNull();
+  });
+
+  it.each([
+    ['a detail is missing and a word is unknown', 'tmrw post lunch'],
+    ['no intent found', 'deliver it where my sister lives'],
+    ['two intents', 'haan bhai, but shaam ko'],
+  ])('%s, %j: the LLM is asked', async (_n, text) => {
+    const { llm, seen } = spyLlm();
+    await readMessage(text, { customerNames: [] }, llm);
+    expect(seen).toHaveLength(1);
+  });
+
+  it('the merged answer is marked as read by the LLM', async () => {
+    const { llm } = spyLlm({ ...llmAnswer, day: { type: 'offset', offsetDays: 2 }, slot: 'afternoon' });
+    const r = await readMessage('tmrw post lunch', { customerNames: [] }, llm);
+    expect(r.route).toBe('llm');
+    // The local reader found "tmrw"; Sarvam only adds the slot.
+    expect(r.result).toMatchObject({ source: 'llm', intents: ['reschedule'], day: { type: 'offset', offsetDays: 1 }, slot: 'afternoon' });
+  });
+});
+
+describe('7.1 row 6: merging the local result and Sarvam', () => {
+  const none: ReadResult['day'] = { type: 'none' };
+  const local = (o: Partial<ReadResult>): ReadResult => ({ source: 'local', language: 'en', intents: ['unclear'], day: none, slot: 'none', rtoReason: 'none', confidence: 'low', ...o });
+  const sarvam = (o: Partial<ReadResult>): ReadResult => ({ source: 'llm', language: 'en', intents: ['unclear'], day: none, slot: 'none', rtoReason: 'none', addressPresent: false, confidence: 'high', ...o });
+
+  describe('rule 1: a value the local reader found always stays; Sarvam only fills what is empty', () => {
+    it('never overrides a day', () => {
+      const m = mergeReads(local({ intents: ['reschedule'], day: { type: 'offset', offsetDays: 1 } }), sarvam({ intents: ['reschedule'], day: { type: 'weekday', weekday: 'saturday' } }));
+      expect(m.day).toEqual({ type: 'offset', offsetDays: 1 });
+    });
+
+    it('never overrides a slot', () => {
+      const m = mergeReads(local({ intents: ['reschedule'], slot: 'morning' }), sarvam({ intents: ['reschedule'], slot: 'evening' }));
+      expect(m.slot).toBe('morning');
+    });
+
+    it('never overrides an hour', () => {
+      const m = mergeReads(local({ intents: ['reschedule'], hourFrom: 18 }), sarvam({ intents: ['reschedule'], hourFrom: 10, hourTo: 12 }));
+      expect(m.hourFrom).toBe(18);
+      expect(m.hourTo).toBe(12);
+    });
+
+    it('never overrides an intent', () => {
+      const m = mergeReads(local({ intents: ['reschedule'], day: { type: 'offset', offsetDays: 1 } }), sarvam({ intents: ['refuse', 'reschedule'], rtoReason: 'does_not_want' }));
+      expect(m.intents).toEqual(['reschedule']);
+      const p = mergeReads(local({ intents: ['reschedule'], day: { type: 'offset', offsetDays: 1 } }), sarvam({ intents: ['pay_online', 'reschedule'] }));
+      expect(p.intents).toEqual(['reschedule']);
+    });
+
+    it('never overrides a refusal reason', () => {
+      const m = mergeReads(local({ intents: ['refuse'], rtoReason: 'not_ordered' }), sarvam({ intents: ['refuse'], rtoReason: 'does_not_want' }));
+      expect(m.rtoReason).toBe('not_ordered');
+    });
+
+    it('fills what the local reader left empty', () => {
+      const m = mergeReads(local({}), sarvam({ intents: ['refuse'], rtoReason: 'not_ordered' }));
+      expect(m).toMatchObject({ source: 'llm', intents: ['refuse'], rtoReason: 'not_ordered' });
+      const d = mergeReads(local({ intents: ['reschedule'], day: { type: 'offset', offsetDays: 1 } }), sarvam({ intents: ['reschedule'], slot: 'afternoon', hourFrom: 13 }));
+      expect(d).toMatchObject({ intents: ['reschedule'], day: { type: 'offset', offsetDays: 1 }, slot: 'afternoon', hourFrom: 13 });
+    });
+
+    it('a day or time that only Sarvam found is a request for it', () => {
+      const m = mergeReads(local({ intents: ['wants_delivery'] }), sarvam({ intents: ['reschedule'], day: { type: 'calendar', dayOfMonth: 25 } }));
+      expect(m.intents).toEqual(['wants_delivery']);
+      expect(m.day).toEqual({ type: 'calendar', dayOfMonth: 25 });
+      const g = mergeReads(local({ intents: ['greeting'] }), sarvam({ intents: ['greeting', 'reschedule'], slot: 'evening' }));
+      expect(g.intents).toEqual(['greeting', 'reschedule']);
+    });
+  });
+
+  describe('rule 2: already_received counts only when it is the only intent', () => {
+    it('dropped next to refuse', () => {
+      const m = mergeReads(local({}), sarvam({ intents: ['refuse', 'already_received'], rtoReason: 'not_ordered' }));
+      expect(m.intents).toEqual(['refuse']);
+    });
+
+    it('dropped next to a delivery request', () => {
+      const m = mergeReads(local({}), sarvam({ intents: ['already_received', 'reschedule'], day: { type: 'offset', offsetDays: 1 } }));
+      expect(m.intents).toEqual(['reschedule']);
+    });
+
+    it('kept when it is the only intent', () => {
+      expect(mergeReads(local({}), sarvam({ intents: ['already_received'] })).intents).toEqual(['already_received']);
+    });
+  });
+
+  describe('rule 3: Sarvam\'s confirm_yes counts only under section 8.1', () => {
+    const yesStart = local({ intents: ['confirm_yes', 'unclear'] });
+
+    it('a yes the local reader was unsure of becomes a plain yes only on Sarvam\'s plain yes', () => {
+      expect(mergeReads(yesStart, sarvam({ intents: ['confirm_yes'] })).intents).toEqual(['confirm_yes']);
+    });
+
+    it('not with low confidence', () => {
+      expect(mergeReads(yesStart, sarvam({ intents: ['confirm_yes', 'unclear'], confidence: 'low' })).intents).not.toEqual(['confirm_yes']);
+    });
+
+    it('not with a slot: a yes with new details', () => {
+      expect(mergeReads(yesStart, sarvam({ intents: ['confirm_yes', 'reschedule'], slot: 'evening' })).intents).toEqual(['confirm_yes', 'reschedule']);
+    });
+
+    it('no plain yes from Sarvam when the local reader found another intent', () => {
+      const m = mergeReads(local({ intents: ['ask_money'] }), sarvam({ intents: ['confirm_yes'] }));
+      expect(m.intents).toEqual(['ask_money']);
+    });
   });
 });

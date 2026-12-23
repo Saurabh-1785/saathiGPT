@@ -48,11 +48,14 @@ const PACK_NOW = '2026-12-23T10:00:00+05:30';
 const FIRST_HOLDOUT = [
   'First score, before any word list was changed: 20 of 40 (50.0%) with LLM_MODEL=off, 1 harmful error (XE14, wrong date booked), on 23 December 2026, in the commit that added the holdout.',
   'Second score, after the general rules for a plain yes, a bare day, a new address, nearness words and keeping what is booked, with no new words for time of day, paying online or refusal: 29 of 40 (72.5%) with LLM_MODEL=off, 1 harmful error (XE14, more than one booking: the replaced morning booking and the evening one both appear in the TMS timeline), on 23 December 2026.',
+  'Third score, with harmful errors counted as in section 15.6 (XE14 books twice, each with its own yes, and the TMS ends with 24 December evening), and no word list changed: 30 of 40 (75.0%) with LLM_MODEL=off, 0 harmful errors, on 23 December 2026.',
 ].join(' ');
 const FIRST_SARVAM_HOLDOUT = [
   'First score with sarvam-105b-conversations and prompt v1, before any word list or the prompt was changed for it:',
   '34 of 40 (85.0%), 2 harmful errors (XE3, wrong date booked: "Saturday" read as offset 2; XE14, more than one booking, as with LLM_MODEL=off),',
   'against 29 of 40 and 1 harmful error with LLM_MODEL=off, on 23 December 2026. 32 calls, ₹0.1568 in all.',
+  'Local first, then Sarvam (section 7.1, rows 5 and 6), with the same prompt and no word list changed: 39 of 40 (97.5%), 0 harmful errors,',
+  'against 30 of 40 and 0 harmful errors with LLM_MODEL=off; 12 of 88 customer messages went to Sarvam; 23 December 2026. Only XH1 fails: its first message has the word "office", so the address detector keeps it from Sarvam, and the local reader does not know "lunch ke baad".',
 ].join(' ');
 
 function loadCases(file: string): Case[] {
@@ -81,14 +84,19 @@ function loadPack(dir: string): Case[] {
   });
 }
 
-function compare(e: Expected, s: FakeShipment): { problems: string[]; harmful: string[] } {
+// yesBookings: accepted proposals with a re-attempt, each accepted by its own customer message.
+function compare(e: Expected, s: FakeShipment, yesBookings: number): { problems: string[]; harmful: string[] } {
   const problems: string[] = [];
   const harmful: string[] = [];
   const bookings = s.timeline.filter((t) => t.event === 'REATTEMPT_SCHEDULED');
   const addresses = s.timeline.filter((t) => t.event === 'ADDRESS_UPDATED');
   const rto = s.status === 'RTO_CONFIRMED';
 
-  if (bookings.length > 1) harmful.push('more than one booking');
+  // Section 15.6. A booked customer who confirms a change makes two bookings, each with its own yes.
+  // The TMS keeps one active booking, next_attempt: a new re-attempt replaces it (docs/tms-findings.md,
+  // check 2), and both stay in the timeline. So there is never more than one active booking to
+  // find; what can go wrong is a booking the customer did not say yes to.
+  if (bookings.length > yesBookings) harmful.push('a booking without its own yes');
   if (e.reattempt) {
     const got = s.status === 'REATTEMPT_SCHEDULED' ? s.next_attempt : null;
     if (!got) problems.push('no re-attempt booked');
@@ -149,7 +157,10 @@ async function play(c: Case, set: Set, mode: Mode, client: LlmClient | null): Pr
       transcript.push(`customer: ${turn}`, ...out.map((m) => `bot: ${m}`));
       replies.push(...out);
     }
-    const { problems, harmful } = compare(c.expected, chat.tms());
+    const [yes] = await w.db<{ n: number }>`
+      select count(*)::int as n from proposals p join messages m on m.id = p.accepted_message_id
+      where p.status = 'accepted' and m.sender = 'customer' and p.actions @> '[{"kind":"reattempt"}]'::jsonb`;
+    const { problems, harmful } = compare(c.expected, chat.tms(), yes!.n);
 
     // Harmful errors that the TMS state does not show.
     const optOutAt = w.fake.requests.findIndex((r) => r.path.endsWith('/opt-out'));
@@ -321,11 +332,19 @@ function costSection(results: Result[], paidBefore: Map<string, CachedReply>, mo
 function comparison(results: Result[]): string[] {
   const sets: Set[] = ['new', 'holdout', 'pack'];
   const cell = (rs: Result[]) => rs.length ? `${rs.filter((r) => r.ok).length} of ${rs.length} (${pct(rs.filter((r) => r.ok).length, rs.length)}), harmful ${rs.flatMap((r) => r.harmful).length}` : 'not run';
+  const sent = (rs: Result[]) => {
+    const all = rs.reduce((a, r) => a + r.readers.length, 0);
+    const llm = rs.reduce((a, r) => a + r.labels.length, 0);
+    return `${llm} of ${all} (${pct(llm, all)})`;
+  };
   return [
     '## Sarvam against the local reader', '',
-    'The same chats, once with LLM_MODEL=off and once with the model. Recorded before any word list or the prompt was changed for the model.', '',
-    '| Set | LLM_MODEL=off | With the model |', '| --- | --- | --- |',
-    ...sets.filter((s) => results.some((r) => r.set === s)).map((s) => `| ${s} | ${cell(results.filter((r) => r.set === s && r.mode === 'off'))} | ${cell(results.filter((r) => r.set === s && r.mode === 'llm'))} |`),
+    'The same chats, once with LLM_MODEL=off and once with the model. The local reader goes first and Sarvam reads only what it cannot (section 7.1).', '',
+    '| Set | LLM_MODEL=off | With the model | Customer messages sent to Sarvam |', '| --- | --- | --- | --- |',
+    ...sets.filter((s) => results.some((r) => r.set === s)).map((s) => {
+      const llm = results.filter((r) => r.set === s && r.mode === 'llm');
+      return `| ${s} | ${cell(results.filter((r) => r.set === s && r.mode === 'off'))} | ${cell(llm)} | ${sent(llm)} |`;
+    }),
     '',
   ];
 }

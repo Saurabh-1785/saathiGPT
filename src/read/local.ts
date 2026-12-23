@@ -167,6 +167,19 @@ function isBareWhen(text: string): boolean {
   return s.replace(/[\s,.!।?]+/gu, '') === '';
 }
 
+// Verbs that only ask us to deliver, and the particles that go with them.
+const DELIVERY_ONLY = W.word(
+  'deliver\\w*|send|come|bring|bhej\\w*|bhijwa\\w*|aa ?jao|aa jaiye|aana|aa jana|laao|le aao|do|de do|dena|dijiye|dijie|kar do|karna|it|us|' +
+  'भेज\\S*|भिजवा\\S*|आ जा\\S*|दो|देना|दीजिए|डिलीवर\\S*|வாருங்கள்|வாங்க|அனுப்பு\\S*|கொண்டு\\S*',
+);
+
+// Section 7.1, row 5: the message holds no word the local reader does not know, such as a bare
+// "kal" or "parso bhej do". Only day, weekday, slot and time words, delivery verbs and fillers.
+export function onlyKnownWords(raw: string): boolean {
+  const text = W.normalize(raw).replace(new RegExp(DELIVERY_ONLY.source, 'giu'), ' ');
+  return isBareWhen(text);
+}
+
 export function readLocal(raw: string, ctx: { pendingField?: string | null; addressChat?: boolean }): ReadResult {
   const text = W.normalize(raw);
   const pending = ctx.pendingField ?? undefined;
