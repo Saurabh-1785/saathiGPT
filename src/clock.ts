@@ -40,6 +40,12 @@ export function istHour(at: Date = now()): number {
   return shifted(at).getUTCHours();
 }
 
+// Minutes since Indian midnight, 0 to 1439.
+export function istMinutes(at: Date = now()): number {
+  const s = shifted(at);
+  return s.getUTCHours() * 60 + s.getUTCMinutes();
+}
+
 export function addDays(day: string, n: number): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 }
