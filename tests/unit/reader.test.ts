@@ -181,6 +181,11 @@ describe('7.1 row 6: merging the local result and Sarvam', () => {
       const g = mergeReads(local({ intents: ['greeting'] }), sarvam({ intents: ['greeting', 'reschedule'], slot: 'evening' }));
       expect(g.intents).toEqual(['greeting', 'reschedule']);
     });
+
+    it.each([['want_human'], ['already_received']] as const)('but not next to %s', (intent) => {
+      const m = mergeReads(local({ intents: [intent] }), sarvam({ intents: [intent], day: { type: 'offset', offsetDays: 1 }, slot: 'evening' }));
+      expect(m.intents).toEqual([intent]);
+    });
   });
 
   describe('rule 2: already_received counts only when it is the only intent', () => {

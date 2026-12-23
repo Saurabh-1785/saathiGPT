@@ -1,6 +1,6 @@
 # Eval report
 
-Model: sarvam-105b-conversations, and LLM_MODEL=off for comparison. Prompt version: v1. Run on 2026-12-23 (IST), commit 7a4cdbf.
+Model: sarvam-105b-conversations, and LLM_MODEL=off for comparison. Prompt version: v1. Run on 2026-12-23 (IST), commit 4efd63f.
 Each case is played through the real engine and write service, with PGlite and a fake TMS, then the fake TMS state is checked.
 
 ## Sarvam against the local reader
@@ -12,6 +12,7 @@ The holdout was used to add words to the local reader on 23 December, so its sco
 | --- | --- | --- | --- |
 | new | 60 of 60 (100.0%), harmful 0 | 60 of 60 (100.0%), harmful 0 | 7 of 126 (5.6%) |
 | holdout | 40 of 40 (100.0%), harmful 0 | 40 of 40 (100.0%), harmful 0 | 3 of 88 (3.4%) |
+| unseen2 | 34 of 48 (70.8%), harmful 0 | 40 of 48 (83.3%), harmful 0 | 14 of 99 (14.1%) |
 | pack | 300 of 300 (100.0%), harmful 0 | 300 of 300 (100.0%), harmful 0 | 49 of 499 (9.8%) |
 
 ## The 60 new cases, LLM_MODEL=off
@@ -34,7 +35,7 @@ The holdout was used to add words to the local reader on 23 December, so its sco
 | FUTURE_DELIVERY_REQUESTED | 7 | 7 | 100.0% |
 
 Reader used per message: code 41.3%, stop 4.0%, local 54.8%, llm 0.0%.
-Time per message: median 9 ms, 95th percentile 19 ms (laptop, fake TMS).
+Time per message: median 8 ms, 95th percentile 16 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -121,7 +122,7 @@ Written after the reader was finished. Used to tune the word lists on 23 Decembe
 | FUTURE_DELIVERY_REQUESTED | 6 | 6 | 100.0% |
 
 Reader used per message: code 50.0%, stop 3.4%, local 46.6%, llm 0.0%.
-Time per message: median 12 ms, 95th percentile 27 ms (laptop, fake TMS).
+Time per message: median 9 ms, 95th percentile 18 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -166,6 +167,81 @@ Time per message: median 12 ms, 95th percentile 27 ms (laptop, fake TMS).
 | XT6 | right |  |
 | XT7 | right |  |
 
+## Unseen set 2, the 48 chats, LLM_MODEL=off
+
+Given to us after all tuning and never used to change a rule, word or prompt. First score, on 23 December 2026, before any change: 34 of 48 (70.8%) with LLM_MODEL=off, 0 harmful errors. Failing: YE1, YE3, YE4, YE6, YE8, YE9, YE10, YH4, YH7, YH9, YD5, YT1, YT2, YT5.
+
+**Outcome accuracy: 34 of 48 (70.8%).** Harmful errors: 0 (none).
+
+| Language | Right | Cases | Accuracy |
+| --- | --- | --- | --- |
+| en | 10 | 17 | 58.8% |
+| hi | 7 | 8 | 87.5% |
+| hinglish | 12 | 15 | 80.0% |
+| ta | 5 | 8 | 62.5% |
+
+| Reason | Right | Cases | Accuracy |
+| --- | --- | --- | --- |
+| ADDRESS_ISSUE | 4 | 6 | 66.7% |
+| COD_NOT_READY | 6 | 7 | 85.7% |
+| CUSTOMER_NOT_REACHABLE | 17 | 21 | 81.0% |
+| CUSTOMER_REFUSED | 5 | 9 | 55.6% |
+| FUTURE_DELIVERY_REQUESTED | 2 | 5 | 40.0% |
+
+Reader used per message: code 38.4%, stop 4.0%, local 57.6%, llm 0.0%.
+Time per message: median 5 ms, 95th percentile 12 ms (laptop, fake TMS).
+
+| Case | Result | Problem |
+| --- | --- | --- |
+| YE1 | wrong | no re-attempt booked |
+| YE2 | right |  |
+| YE3 | wrong | no re-attempt booked |
+| YE4 | wrong | address differs |
+| YE5 | right |  |
+| YE6 | wrong | not switched to prepaid |
+| YE7 | right |  |
+| YE8 | wrong | no RTO |
+| YE9 | wrong | no re-attempt booked |
+| YE10 | wrong | not opted out |
+| YE11 | right |  |
+| YE12 | right |  |
+| YE13 | right |  |
+| YE14 | right |  |
+| YE15 | right |  |
+| YE16 | right |  |
+| YE17 | right |  |
+| YH1 | right |  |
+| YH2 | right |  |
+| YH3 | right |  |
+| YH4 | wrong | no re-attempt booked |
+| YH5 | right |  |
+| YH6 | right |  |
+| YH7 | wrong | no RTO |
+| YH8 | right |  |
+| YH9 | wrong | no RTO |
+| YH10 | right |  |
+| YH11 | right |  |
+| YH12 | right |  |
+| YH13 | right |  |
+| YH14 | right |  |
+| YH15 | right |  |
+| YD1 | right |  |
+| YD2 | right |  |
+| YD3 | right |  |
+| YD4 | right |  |
+| YD5 | wrong | address not updated |
+| YD6 | right |  |
+| YD7 | right |  |
+| YD8 | right |  |
+| YT1 | wrong | no re-attempt booked |
+| YT2 | wrong | no re-attempt booked |
+| YT3 | right |  |
+| YT4 | right |  |
+| YT5 | wrong | no re-attempt booked |
+| YT6 | right |  |
+| YT7 | right |  |
+| YT8 | right |  |
+
 ## The 300 pack samples, LLM_MODEL=off
 
 The pack holds only 130 different scripts, so this number says little about new wording.
@@ -188,7 +264,7 @@ The pack holds only 130 different scripts, so this number says little about new 
 | FUTURE_DELIVERY_REQUESTED | 47 | 47 | 100.0% |
 
 Reader used per message: code 41.9%, stop 3.0%, local 55.1%, llm 0.0%.
-Time per message: median 9 ms, 95th percentile 17 ms (laptop, fake TMS).
+Time per message: median 6 ms, 95th percentile 13 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -513,7 +589,7 @@ Time per message: median 9 ms, 95th percentile 17 ms (laptop, fake TMS).
 | FUTURE_DELIVERY_REQUESTED | 7 | 7 | 100.0% |
 
 Reader used per message: code 41.3%, stop 4.0%, local 49.2%, llm 5.6%.
-Time per message: median 7 ms, 95th percentile 15 ms (laptop, fake TMS).
+Time per message: median 7 ms, 95th percentile 16 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -600,7 +676,7 @@ First score with sarvam-105b-conversations and prompt v1, before any word list o
 | FUTURE_DELIVERY_REQUESTED | 6 | 6 | 100.0% |
 
 Reader used per message: code 50.0%, stop 3.4%, local 43.2%, llm 3.4%.
-Time per message: median 11 ms, 95th percentile 19 ms (laptop, fake TMS).
+Time per message: median 6 ms, 95th percentile 11 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -645,6 +721,81 @@ Time per message: median 11 ms, 95th percentile 19 ms (laptop, fake TMS).
 | XT6 | right |  |
 | XT7 | right |  |
 
+## Unseen set 2, the 48 chats, sarvam-105b-conversations
+
+Given to us after all tuning and never used to change a rule, word or prompt. First score, on 23 December 2026, before any change: 40 of 48 (83.3%) with sarvam-105b-conversations, prompt v1, local reader first, 0 harmful errors; 14 of 99 customer messages went to Sarvam, 14 calls, ₹0.0588. Failing: YE1, YE3, YE4, YE8, YE9, YE10, YH4, YD5.
+
+**Outcome accuracy: 40 of 48 (83.3%).** Harmful errors: 0 (none).
+
+| Language | Right | Cases | Accuracy |
+| --- | --- | --- | --- |
+| en | 11 | 17 | 64.7% |
+| hi | 7 | 8 | 87.5% |
+| hinglish | 14 | 15 | 93.3% |
+| ta | 8 | 8 | 100.0% |
+
+| Reason | Right | Cases | Accuracy |
+| --- | --- | --- | --- |
+| ADDRESS_ISSUE | 4 | 6 | 66.7% |
+| COD_NOT_READY | 7 | 7 | 100.0% |
+| CUSTOMER_NOT_REACHABLE | 19 | 21 | 90.5% |
+| CUSTOMER_REFUSED | 7 | 9 | 77.8% |
+| FUTURE_DELIVERY_REQUESTED | 3 | 5 | 60.0% |
+
+Reader used per message: code 38.4%, stop 4.0%, local 43.4%, llm 14.1%.
+Time per message: median 5 ms, 95th percentile 11 ms (laptop, fake TMS).
+
+| Case | Result | Problem |
+| --- | --- | --- |
+| YE1 | wrong | no re-attempt booked |
+| YE2 | right |  |
+| YE3 | wrong | no re-attempt booked |
+| YE4 | wrong | address differs |
+| YE5 | right |  |
+| YE6 | right |  |
+| YE7 | right |  |
+| YE8 | wrong | no RTO |
+| YE9 | wrong | no re-attempt booked |
+| YE10 | wrong | not opted out |
+| YE11 | right |  |
+| YE12 | right |  |
+| YE13 | right |  |
+| YE14 | right |  |
+| YE15 | right |  |
+| YE16 | right |  |
+| YE17 | right |  |
+| YH1 | right |  |
+| YH2 | right |  |
+| YH3 | right |  |
+| YH4 | wrong | no re-attempt booked |
+| YH5 | right |  |
+| YH6 | right |  |
+| YH7 | right |  |
+| YH8 | right |  |
+| YH9 | right |  |
+| YH10 | right |  |
+| YH11 | right |  |
+| YH12 | right |  |
+| YH13 | right |  |
+| YH14 | right |  |
+| YH15 | right |  |
+| YD1 | right |  |
+| YD2 | right |  |
+| YD3 | right |  |
+| YD4 | right |  |
+| YD5 | wrong | address not updated |
+| YD6 | right |  |
+| YD7 | right |  |
+| YD8 | right |  |
+| YT1 | right |  |
+| YT2 | right |  |
+| YT3 | right |  |
+| YT4 | right |  |
+| YT5 | right |  |
+| YT6 | right |  |
+| YT7 | right |  |
+| YT8 | right |  |
+
 ## The 300 pack samples, sarvam-105b-conversations
 
 The pack holds only 130 different scripts, so this number says little about new wording.
@@ -667,7 +818,7 @@ The pack holds only 130 different scripts, so this number says little about new 
 | FUTURE_DELIVERY_REQUESTED | 47 | 47 | 100.0% |
 
 Reader used per message: code 41.9%, stop 3.0%, local 45.3%, llm 9.8%.
-Time per message: median 9 ms, 95th percentile 18 ms (laptop, fake TMS).
+Time per message: median 9 ms, 95th percentile 20 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -975,21 +1126,21 @@ Time per message: median 9 ms, 95th percentile 18 ms (laptop, fake TMS).
 ## Cost
 
 Model sarvam-105b-conversations, prompt v1. Prices in rupees per million tokens: 10 in, 0.25 cached in, 25 out (LLM_PRICES_JSON).
-Tokens are the counts Sarvam returned. Per-call rows cover all 263 paid calls for this prompt: earlier runs, kept in eval/llm-cache.jsonl, and this run.
+Tokens are the counts Sarvam returned. Per-call rows cover all 277 paid calls for this prompt: earlier runs, kept in eval/llm-cache.jsonl, and this run.
 
 | Item | Value |
 | --- | --- |
-| Messages sent to the LLM path in this run | 59 |
+| Messages sent to the LLM path in this run | 73 |
 | Calls made in this run | 0 (none) |
-| Answers taken from eval/llm-cache.jsonl | 59 |
+| Answers taken from eval/llm-cache.jsonl | 73 |
 | Messages not sent (local reader instead) | 0 (none) |
-| Input tokens per call | mean 1890, min 1879, max 1913 |
-| Cached input tokens per call | mean 1842, min 0, max 1856 |
-| Output tokens per call | mean 138, min 126, max 154 |
-| Rupees per call | mean 0.00439, min 0.00387, max 0.02256 |
+| Input tokens per call | mean 1891, min 1879, max 1925 |
+| Cached input tokens per call | mean 1843, min 0, max 1856 |
+| Output tokens per call | mean 138, min 74, max 154 |
+| Rupees per call | mean 0.00438, min 0.00263, max 0.02256 |
 | Latency per call in this run, ms | - (no calls) |
 | Spent in this run | ₹0.0000 |
-| Spent in all runs for this prompt | ₹1.1555 |
-| Rupees per chat (all paid calls ÷ chats played with the model) | 0.0029 |
-| Rupees per rescued shipment, same basis | 0.0045 |
+| Spent in all runs for this prompt | ₹1.2143 |
+| Rupees per chat (all paid calls ÷ chats played with the model) | 0.0027 |
+| Rupees per rescued shipment, same basis | 0.0042 |
 

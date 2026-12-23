@@ -1,7 +1,8 @@
 // npm run eval: plays the 60 cases in eval/cases.jsonl, the 40 unseen chats in eval/holdout.jsonl,
+// the 48 chats of unseen set 2 in eval/holdout2.jsonl,
 // and the 300 pack samples when PACK_DIR is set, through the real engine with a fake TMS, then checks the fake TMS (section 15.6).
 // Always with LLM_MODEL=off; when LLM_MODEL names a model, a second time with it, and the two are compared.
-// `npm run eval -- holdout` plays only the sets named (new, holdout, pack).
+// `npm run eval -- holdout` plays only the sets named (new, holdout, unseen2, pack).
 // docs/eval-report.md is public: it holds only case ids and results. Transcripts of failures are
 // printed to the console only, because the pack samples hold names and addresses.
 import { execSync } from 'node:child_process';
@@ -29,7 +30,8 @@ type Expected = {
 
 type Case = { id: string; language: string; reason: string; city: string; brand?: string; now: string; turns: string[]; expected: Expected };
 
-type Set = 'new' | 'holdout' | 'pack';
+type Set = 'new' | 'holdout' | 'unseen2' | 'pack';
+const SETS: Set[] = ['new', 'holdout', 'unseen2', 'pack'];
 type Mode = 'off' | 'llm';
 
 // What the LLM said about one message. `masked` is the masked text the model saw.
@@ -58,6 +60,19 @@ const FIRST_SARVAM_HOLDOUT = [
   'Local first, then Sarvam (section 7.1, rows 5 and 6), with the same prompt and no word list changed: 39 of 40 (97.5%), 0 harmful errors,',
   'against 30 of 40 and 0 harmful errors with LLM_MODEL=off; 12 of 88 customer messages went to Sarvam; 23 December 2026. Only XH1 fails: its first message has the word "office", so the address detector keeps it from Sarvam, and the local reader does not know "lunch ke baad".',
   'After tuning, not a fair test: with the new words, 40 of 40 (100.0%), 0 harmful errors; 3 of 88 customer messages went to Sarvam; 23 December 2026.',
+].join(' ');
+
+// Kept here because each run rewrites the report. Unseen set 2 was given to us on 23 December
+// after all tuning, and is not to be used to change any rule, word or prompt.
+const FIRST_UNSEEN2_OFF = [
+  'Given to us after all tuning and never used to change a rule, word or prompt.',
+  'First score, on 23 December 2026, before any change: 34 of 48 (70.8%) with LLM_MODEL=off, 0 harmful errors.',
+  'Failing: YE1, YE3, YE4, YE6, YE8, YE9, YE10, YH4, YH7, YH9, YD5, YT1, YT2, YT5.',
+].join(' ');
+const FIRST_UNSEEN2_SARVAM = [
+  'Given to us after all tuning and never used to change a rule, word or prompt.',
+  'First score, on 23 December 2026, before any change: 40 of 48 (83.3%) with sarvam-105b-conversations, prompt v1, local reader first, 0 harmful errors;',
+  '14 of 99 customer messages went to Sarvam, 14 calls, ₹0.0588. Failing: YE1, YE3, YE4, YE8, YE9, YE10, YH4, YD5.',
 ].join(' ');
 
 function loadCases(file: string): Case[] {
@@ -332,7 +347,7 @@ function costSection(results: Result[], paidBefore: Map<string, CachedReply>, mo
 }
 
 function comparison(results: Result[]): string[] {
-  const sets: Set[] = ['new', 'holdout', 'pack'];
+  const sets = SETS;
   const cell = (rs: Result[]) => rs.length ? `${rs.filter((r) => r.ok).length} of ${rs.length} (${pct(rs.filter((r) => r.ok).length, rs.length)}), harmful ${rs.flatMap((r) => r.harmful).length}` : 'not run';
   const sent = (rs: Result[]) => {
     const all = rs.reduce((a, r) => a + r.readers.length, 0);
@@ -354,10 +369,11 @@ function comparison(results: Result[]): string[] {
 
 async function main(): Promise<void> {
   const model = process.env.LLM_MODEL ?? 'off';
-  const asked = process.argv.slice(2).filter((a): a is Set => ['new', 'holdout', 'pack'].includes(a));
+  const asked = process.argv.slice(2).filter((a): a is Set => (SETS as string[]).includes(a));
   const wanted = (s: Set) => asked.length === 0 || asked.includes(s);
   const cases = wanted('new') ? loadCases('eval/cases.jsonl') : [];
   const holdout = wanted('holdout') ? loadCases('eval/holdout.jsonl') : [];
+  const unseen2 = wanted('unseen2') ? loadCases('eval/holdout2.jsonl') : [];
   const pack = wanted('pack') && process.env.PACK_DIR ? loadPack(process.env.PACK_DIR) : [];
   const cache = fileCache();
   const modes: [Mode, LlmClient | null][] = [['off', null]];
@@ -367,13 +383,14 @@ async function main(): Promise<void> {
   const results: Result[] = [];
   for (const [mode, client] of modes) {
     for (const c of holdout) results.push(await play(c, 'holdout', mode, client));
+    for (const c of unseen2) results.push(await play(c, 'unseen2', mode, client));
     for (const c of cases) results.push(await play(c, 'new', mode, client));
     for (const c of pack) results.push(await play(c, 'pack', mode, client));
   }
 
   for (const r of results.filter((x) => !x.ok)) {
     process.stdout.write(`\n=== ${r.id} (${r.set}, ${r.mode}, ${r.language}, ${r.reason}) ${[...r.problems, ...r.harmful].join('; ')}\n${r.transcript.map((l) => `  ${l}`).join('\n')}\n`);
-    // The new cases and the holdout chats are written by us and hold no personal data, so their masked text may be shown.
+    // The new cases, the holdout and unseen set 2 are written by us and hold no personal data, so their masked text may be shown.
     if (r.mode === 'llm' && r.set !== 'pack') {
       for (const l of r.labels) process.stdout.write(`  label for "${l.masked}": ${labelText(l.answer)}\n`);
     }
@@ -381,7 +398,7 @@ async function main(): Promise<void> {
   for (const [mode] of modes) {
     const of = (set: Set) => results.filter((r) => r.set === set && r.mode === mode);
     process.stdout.write(`\n${mode === 'off' ? 'LLM_MODEL=off' : model}:`);
-    for (const set of ['new', 'holdout', 'pack'] as const) {
+    for (const set of SETS) {
       if (of(set).length) process.stdout.write(` ${set} ${of(set).filter((r) => r.ok).length} of ${of(set).length} right.`);
     }
     process.stdout.write(` Harmful errors: ${results.filter((r) => r.mode === mode).flatMap((r) => r.harmful).length}.`);
@@ -402,6 +419,7 @@ async function main(): Promise<void> {
     return [
       ...section(`The 60 new cases, ${name}`, of('new')),
       ...section(`The 40 holdout chats, ${name}`, of('holdout'), mode === 'off' ? `Written after the reader was finished. Used to tune the word lists on 23 December after the third score, so later scores are not a fair test. ${FIRST_HOLDOUT}` : FIRST_SARVAM_HOLDOUT),
+      ...section(`Unseen set 2, the 48 chats, ${name}`, of('unseen2'), mode === 'off' ? FIRST_UNSEEN2_OFF : FIRST_UNSEEN2_SARVAM),
       ...section(`The 300 pack samples, ${name}`, of('pack'), 'The pack holds only 130 different scripts, so this number says little about new wording.'),
     ];
   };

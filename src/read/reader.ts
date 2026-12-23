@@ -81,6 +81,7 @@ function isPlain(text: string): boolean {
 }
 
 const DELIVERY_REQUEST = new Set<Intent>(['reschedule', 'wants_delivery']);
+const NO_NEW_REQUEST = new Set<Intent>(['refuse', 'want_human', 'already_received']);
 const hasWhen = (r: ReadResult) => r.day.type !== 'none' || r.slot !== 'none' || r.hourFrom !== undefined || r.hourTo !== undefined;
 
 // Row 5: exactly one intent, nothing it needs is missing; or no word the local reader does not know.
@@ -121,9 +122,10 @@ export function mergeReads(local: ReadResult, llm: ReadResult): ReadResult {
   if (merged.hourFrom === undefined) delete merged.hourFrom;
   if (merged.hourTo === undefined) delete merged.hourTo;
 
-  // A day or time that only Sarvam found is a request for it, unless the customer refused.
+  // A day or time that only Sarvam found is a request for it, unless the customer refused,
+  // asked for a person or says the parcel already arrived.
   const filled = !hasWhen(local) && hasWhen(merged);
-  if (filled && !intents.some((i) => DELIVERY_REQUEST.has(i) || i === 'refuse')) {
+  if (filled && !intents.some((i) => DELIVERY_REQUEST.has(i) || NO_NEW_REQUEST.has(i))) {
     intents = [...intents.filter((i) => i !== 'unclear'), 'reschedule'];
   }
   return { ...merged, intents };
