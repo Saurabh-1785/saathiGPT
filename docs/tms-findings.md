@@ -1,0 +1,60 @@
+# What the TMS sandbox really does
+
+Checked on Wednesday 23 December 2026, 11:56 to 12:05 IST, with a separate tenant named `probe`, by `npm run probe` (section 15.7). Two runs, 124 calls, never more than 28 in 61 seconds. The masked request and response log is in [tms-probe-raw.md](tms-probe-raw.md). Customer names, phones, address lines and landmarks are masked there; pincodes show only their first 3 digits.
+
+Docs at `/` are 14 lines of plain text. Everything below that they do not say was learned by calling the API.
+
+## Answers
+
+| # | Check | Answer | What it decides |
+| --- | --- | --- | --- |
+| 1 | Same key twice | Second call returns **200 with the same body** and header `idempotent-replay: true`. One booking, one timeline event. Repeat after 1 hour: **pending** (running). | Retry with the same key is safe |
+| 2 | Second re-attempt, new key | **Replaces** the booking: `next_attempt` becomes the new date and slot. Both appear in the timeline as `REATTEMPT_SCHEDULED`. No error. | `second_reattempt` may be `auto` |
+| 3 | Same key, different body | 200 with `idempotent-replay: true` and the **first** body. The new body is silently ignored. | We must never reuse a key for a different body. The frozen body per key already guarantees this. |
+| 4a | RTO after a re-attempt | Accepted. `status` becomes `RTO_CONFIRMED`, but `next_attempt` **keeps the old booking**. NDR closes. | Read-back for RTO must use `status`, never `next_attempt` |
+| 4b | Re-attempt after RTO | **Accepted.** `status` goes back to `REATTEMPT_SCHEDULED`. A later RTO is accepted again. The TMS does not protect an RTO. | `reattempt_after_rto` must be guarded by us |
+| 5a | Address twice | Second replaces the first. Both in the timeline as `ADDRESS_UPDATED`. | `second_address` may be `auto` |
+| 5b | Address after a booking | Accepted. **The booking stays** (`next_attempt` and status unchanged). | Address after booking is safe (section 5.6 row "different kind") |
+| 6 | Shipment after each write | See "Read-back fields" below | `compareWithTms` |
+| 7 | Error bodies | Shape `{"error":{"code","message"}}`. Re-attempt: `422 BAD_DATE` "date must be between {today} and {today+3}" for past, too far and Sunday; `422 BAD_SLOT`. Address: `422 BAD_PINCODE` "pincode must be 6 digits"; `422 NOT_SERVICEABLE`. Any write after opt-out: **`409 OPTED_OUT`**. Unknown AWB: `404 NOT_FOUND`. Bad key: `401 UNAUTHORIZED`. | Which errors the customer can fix |
+| 7b | Pincode of another city | **Accepted** (Mumbai pincode on a Bengaluru shipment; city stays Bengaluru). The TMS does not check pincode against city. | Our city-prefix check (section 8.5, check 2) is the only guard |
+| 7c | Today's morning slot at 12:00 IST | Accepted. The TMS has no slot closing time. | Slot closing times stay our own setting (section 8.4) |
+| 8 | Empty landmark | `""` and a missing field are both accepted and stored as `null` | "none" may be saved as empty text |
+| 9 | `GET /v1/ndr?awb=` | A **page** (`data` array, `per_page: 1`), not one record. Unknown AWB: 200 with empty `data`. A closed NDR **still appears**, with an extra field `"status":"closed"` (open ones: `"status":"open"`). | Test hook start |
+| 10 | List order and page size | Insertion order, oldest first (by `ndr_id`; **not** by `attempted_at`). New NDRs are **appended at the end**. `per_page` above 50 is silently capped at 50. Past the end: 200, empty `data`, `next_page: null`. | Each poll must read all pages, or read from the last page backwards |
+| 11 | `POST /v1/sandbox/ndr` | 201 with the full NDR record (same shape as a list row). `language: null` accepted. Unknown `reason_code` accepted without check. **Idempotency-Key is ignored**: the same key twice made two NDRs. All 8 we made were brand **Wakefit**, Mumbai, COD ₹399, one item. AWB format `DLVS` + 8 hex characters (seeded ones are `DLVC28D1nnnnn`). | Demo page |
+| 12 | Webhook | **Not done.** Needs our public URL; run after the first deploy. | `webhook.ts` |
+| 13 | 31 fast reads | **Not done.** It breaks the 28-in-61-seconds limit on purpose. Waiting for your OK: `npm run probe -- --burst`. | `Retry-After` format, sliding or fixed window |
+
+## Other facts
+
+- **When an NDR closes.** A re-attempt or an RTO closes it. An address change, a switch to prepaid or an opt-out does **not**; those shipments stay in the open list.
+- **Opt-out** sets `opted_out: true` on the shipment and blocks every later write, RTO included, with `409 OPTED_OUT`. The NDR list does not show it.
+- **Prepaid.** `payment_mode` becomes `PREPAID_PENDING` (upper case), `payment_link` is set to `https://pay.dellivery.example/{awb}`, and the timeline gets `PAYMENT_LINK_SENT`. The TMS sends the link, as section 1 assumes.
+- **Writes without an Idempotency-Key** are accepted.
+- **Random 500s.** Run 1: 0 of 60 calls. Run 2: 3 of 64, all reads, all fine on the first retry. No 500 on a write was seen, so a lost write response was not observed directly.
+- **No rate-limit headers** on normal responses. No 429 was seen, because we never went over 28 in 61 seconds.
+- **Latency.** Most calls 50 to 100 ms from India, a few up to 440 ms.
+- **`GET /v1/pincodes/{pin}`** returns 200 `{"pincode","valid","serviceable"}` for every input. A 5-digit pin gives `valid: false`, not an error. `999999` and `100000` are valid but not serviceable.
+- **Timeline `detail`** of `ADDRESS_UPDATED` holds `line1` and the full pincode. It must go through the masker before it is saved or logged (section 11.2).
+
+## Read-back fields for `compareWithTms`
+
+`GET /v1/shipments/{awb}` returns `awb, brand, status, payment_mode, cod_amount, address{line1, landmark, city, pincode}, next_attempt{date, slot} | null, opted_out, timeline[{at, event, detail}]`, plus `payment_link` after prepaid. Write responses return the same fields without `timeline`, `brand` and `cod_amount`.
+
+| Kind | `match` when | Notes |
+| --- | --- | --- |
+| `reattempt` | `next_attempt.date` and `.slot` equal ours, and `status` is `REATTEMPT_SCHEDULED` | `next_attempt` survives an RTO, so status is needed |
+| `address` | `address.pincode` equal, `address.line1` equal after normalising | |
+| `prepaid` | `payment_mode` is `PREPAID_PENDING` (or `PREPAID`) | Not lower-case `prepaid` |
+| `rto` | `status` is `RTO_CONFIRMED` | |
+| `opt_out` | `opted_out` is `true` | |
+
+Status values seen: `NDR`, `REATTEMPT_SCHEDULED`, `RTO_CONFIRMED`. Timeline events seen: `DELIVERY_FAILED`, `REATTEMPT_SCHEDULED`, `ADDRESS_UPDATED`, `RTO_CONFIRMED`, `PAYMENT_LINK_SENT`, `CUSTOMER_OPTED_OUT`. Reason codes seen: `CUSTOMER_NOT_REACHABLE`, `COD_NOT_READY`, `CUSTOMER_REFUSED`, `FUTURE_DELIVERY_REQUESTED`, `ADDRESS_ISSUE`.
+
+## Still to check
+
+- Check 1 again after one hour (running now).
+- Check 12, after the first deploy.
+- Check 13, if you agree.
+- A Sunday inside the 3-day window: on Wednesday, Sunday is day +4, so the `BAD_DATE` answer cannot tell "Sunday" from "too far". Repeat on Thursday 24.
