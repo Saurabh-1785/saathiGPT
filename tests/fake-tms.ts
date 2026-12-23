@@ -107,6 +107,11 @@ export class FakeTms {
     return ndr;
   }
 
+  // The NDR is closed in the TMS, for example because a person already arranged the delivery.
+  closeNdr(key: string, awb: string): void {
+    for (const n of this.tenant(key)!.ndrs) if (n.awb === awb) n.open = false;
+  }
+
   // The customer opted out through some other way.
   optOut(key: string, awb: string): void {
     const s = this.shipment(key, awb)!;

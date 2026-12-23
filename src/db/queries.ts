@@ -36,6 +36,25 @@ export async function insertTenant(
   return row!.id;
 }
 
+// The tenant of a TMS key, added when the key is new. `do nothing` also covers a second own tenant,
+// which the database refuses (one_own_tenant); then no id comes back.
+export async function ensureTenant(
+  db: Db,
+  t: { kind: 'own' | 'eval'; name: string; apiKeyHash: string; apiKeyEnc: string },
+): Promise<string | undefined> {
+  await db`
+    insert into tenants (kind, name, api_key_hash, api_key_enc)
+    values (${t.kind}, ${t.name}, ${t.apiKeyHash}, ${t.apiKeyEnc})
+    on conflict do nothing`;
+  const [row] = await db<{ id: string }>`select id from tenants where api_key_hash = ${t.apiKeyHash}`;
+  return row?.id;
+}
+
+export async function tenantKey(db: Db, tenantId: string): Promise<string | undefined> {
+  const [row] = await db<{ api_key_enc: string }>`select api_key_enc from tenants where id = ${tenantId}`;
+  return row?.api_key_enc;
+}
+
 export async function upsertBrand(db: Db, b: { key: string; name: string; autoContact: boolean }): Promise<void> {
   await db`
     insert into brands (key, name, auto_contact) values (${b.key}, ${b.name}, ${b.autoContact})
@@ -331,12 +350,20 @@ export async function setTenantKeyStatus(db: Db, tenantId: string, status: 'ok' 
 
 // ---------- intake ----------
 
+// Finds the brand by its exact TMS name, or adds it. Two names can give the same key ("Zen Home"
+// and "zen-home"), so a key that is taken gets a short hash of the name. `do nothing` covers both
+// unique indexes, so two NDRs of a new brand arriving together are safe.
 export async function upsertBrandByName(db: Db, b: { key: string; name: string; autoContact: boolean }): Promise<string> {
-  const [row] = await db<{ key: string }>`
-    insert into brands (key, name, auto_contact) values (${b.key}, ${b.name}, ${b.autoContact})
-    on conflict (name) do update set name = excluded.name
-    returning key`;
-  return row!.key;
+  const byName = async () => (await db<{ key: string }>`select key from brands where name = ${b.name}`)[0]?.key;
+  const found = await byName();
+  if (found) return found;
+  const suffix = createHash('sha256').update(b.name).digest('hex').slice(0, 6);
+  for (const key of [b.key, `${b.key}-${suffix}`]) {
+    await db`insert into brands (key, name, auto_contact) values (${key}, ${b.name}, ${b.autoContact}) on conflict do nothing`;
+    const saved = await byName();
+    if (saved) return saved;
+  }
+  throw new Error('no free brand key');
 }
 
 // One shipment per AWB and tenant. A later NDR for the same AWB keeps the row.
@@ -483,6 +510,38 @@ export async function shipmentForStart(db: Db, shipmentId: string, ndrId: string
       n.reason_code, n.courier_remark, b.name as brand_name, b.tone, b.languages, b.allowed_actions, b.remind_after_min
     from shipments s join ndrs n on n.id = ${ndrId} join brands b on b.key = s.brand_key
     where s.id = ${shipmentId}`;
+  return row;
+}
+
+// ---------- test hooks (section 3.7) ----------
+
+// The newest conversation of a shipment, to decide between "same chat again" and "supersede".
+export async function latestConversation(db: Db, shipmentId: string) {
+  const [row] = await db<{ id: string; source: string; ndr_id: string; state: string; close_reason: string | null; customer_wrote: boolean }>`
+    select id, source, ndr_id, state, close_reason, last_customer_at is not null as customer_wrote
+    from conversations where shipment_id = ${shipmentId} order by created_at desc, id desc limit 1`;
+  return row;
+}
+
+export async function liveConversations(db: Db, shipmentId: string): Promise<string[]> {
+  const rows = await db<{ id: string }>`
+    select id from conversations where shipment_id = ${shipmentId} and state not in ('resolved', 'closed', 'opted_out')`;
+  return rows.map((r) => r.id);
+}
+
+// The first message the bot saved in a conversation: its opening.
+export async function openingText(db: Db, conversationId: string): Promise<string[]> {
+  const rows = await db<{ body: string }>`
+    select body from messages where conversation_id = ${conversationId} and sender = 'agent' order by seq limit 1`;
+  return rows.map((r) => r.body);
+}
+
+// For the message hook: is this a test-hook chat, and has a newer one replaced it?
+export async function hookConversation(db: Db, conversationId: string) {
+  const [row] = await db<{ source: string; superseded: boolean }>`
+    select c.source, c.close_reason is not distinct from 'superseded' or exists (
+      select 1 from conversations n where n.shipment_id = c.shipment_id and n.created_at > c.created_at) as superseded
+    from conversations c where c.id = ${conversationId}`;
   return row;
 }
 

@@ -609,7 +609,36 @@ export function createEngine(deps: EngineDeps) {
     });
   }
 
-  return { startConversation, handleCustomerMessage };
+  // Row 40: a test hook starts the same AWB again. Closes the chat, with no message.
+  async function supersede(conversationId: string): Promise<void> {
+    await queued(conversationId, async () => {
+      const c = await q.chatContext(db, conversationId);
+      if (!c || ['resolved', 'closed', 'opted_out'].includes(c.state)) return;
+      assertMove(c.state as State, 'closed', 'superseded');
+      await db.begin(async (tx) => {
+        await q.closeOpenProposal(tx, c.id, 'replaced');
+        await q.saveConversation(tx, { ...c, state: 'closed', close_reason: 'superseded', pending_field: null, nextAction: null, nextActionAt: null });
+        await q.insertEvent(tx, {
+          tenantId: c.tenant_id, shipmentId: c.shipment_id, conversationId, type: 'conversation_closed', actor: 'agent', data: { reason: 'superseded' },
+        });
+      });
+    });
+  }
+
+  // Section 3.7: the same AWB and key again gives the same chat while the customer has not written;
+  // after that the old chat is superseded and a new one starts. One start per shipment at a time.
+  function startForHook(o: { tenantId: string; shipmentId: string; ndrId: string; ndrClosed: boolean }) {
+    return queued(`start:${o.shipmentId}`, async () => {
+      const last = await q.latestConversation(db, o.shipmentId);
+      if (last && last.source === 'eval' && last.ndr_id === o.ndrId && !last.customer_wrote && last.close_reason !== 'superseded') {
+        return { conversationId: last.id, messages: await q.openingText(db, last.id) };
+      }
+      for (const id of await q.liveConversations(db, o.shipmentId)) await supersede(id);
+      return startConversation({ ...o, source: 'eval' });
+    });
+  }
+
+  return { startConversation, startForHook, handleCustomerMessage };
 }
 
 export type Engine = ReturnType<typeof createEngine>;

@@ -27,3 +27,9 @@ So each "us:" line is only the template key, such as `[ask.day_slot]`; customer 
 
 **23 December. A new request while a confirmation is open.** A refusal drops the proposal's delivery goals, and a delivery request drops its return; a change of day or slot keeps the other goals, so "make it evening" to online payment plus Thursday morning keeps the online payment.
 Sarvam's opt_out opts out only as its only intent with high confidence; next to any other intent, or with low confidence, the bot asks once.
+
+**23 December. A test-hook key is saved only after the TMS accepts it.** Section 3.7 creates the tenant before the NDR lookup; we look up first, with an in-memory limiter per key hash, and save the tenant after a good answer.
+A wrong key then leaves no row, and the limiter of a refused key is dropped, so random keys cannot fill memory or the table.
+
+**23 December. Two brand names with the same key.** The brand key is made from the TMS name, so "Zen Home" and "zen-home" both give `zen-home`; the second gets the key plus 6 characters of a hash of its name.
+Judges may use any brand, and before this a clash made the start fail with 500.

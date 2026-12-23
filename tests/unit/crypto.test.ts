@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createPhoneHasher, normalPhone } from '../../src/crypto.ts';
+import { createCipher, createPhoneHasher, keyHash, normalPhone } from '../../src/crypto.ts';
 
 const KEY = Buffer.alloc(32, 3).toString('base64');
 const SHARED = '9000000001';
@@ -42,5 +42,27 @@ describe('phone hash', () => {
 
   it('gives null for a phone that is not a phone', () => {
     expect(hash('12345', 'AWB1')).toBeNull();
+  });
+});
+
+describe('TMS key storage', () => {
+  it('hashes a key with sha256, as the tenants table expects', () => {
+    expect(keyHash('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  });
+
+  it('encrypts with AES-256-GCM: the text never shows, and it decrypts back', () => {
+    const c = createCipher(KEY);
+    const a = c.encrypt('secret_tms_key');
+    expect(a).not.toContain('secret');
+    expect(c.encrypt('secret_tms_key')).not.toBe(a);
+    expect(c.decrypt(a)).toBe('secret_tms_key');
+  });
+
+  it('refuses a changed text or another key', () => {
+    const a = createCipher(KEY).encrypt('secret_tms_key');
+    const bytes = Buffer.from(a, 'base64');
+    bytes[bytes.length - 1]! ^= 1;
+    expect(() => createCipher(KEY).decrypt(bytes.toString('base64'))).toThrow();
+    expect(() => createCipher(Buffer.alloc(32, 9).toString('base64')).decrypt(a)).toThrow();
   });
 });
