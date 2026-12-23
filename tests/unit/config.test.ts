@@ -15,6 +15,7 @@ const good = {
   PHONE_HASH_KEY: key,
   SESSION_SECRET: key,
   EVAL_HOOKS_ENABLED: 'true',
+  SHARED_TEST_PHONES: '9000000001',
   LLM_MODEL: 'off',
 };
 
@@ -28,7 +29,7 @@ describe('loadConfig', () => {
     expect(c.TMS_POLL_SHARE).toBe(14);
     expect(c.LLM_DAILY_CAP_INR).toBe(10);
     expect(c.LLM_PRICES_JSON).toEqual({ in: 10, cached: 0.25, out: 25 });
-    expect(c.PILOT_BRANDS).toEqual(['boAt', 'Mamaearth', 'Plum']);
+    expect(c.PILOT_BRANDS).toEqual(['boAt', 'Mamaearth', 'Wakefit']);
     expect(c.SLOT_CLOSE_MORNING).toBe(9);
     expect(c.SYNC_ENABLED).toBe(true);
   });
@@ -67,6 +68,27 @@ describe('loadConfig', () => {
   it('refuses FAKE_NOW in production', () => {
     expect(() => loadConfig({ ...good, NODE_ENV: 'production', FAKE_NOW: '2026-12-23T10:00:00+05:30' })).toThrow(/FAKE_NOW/);
     expect(loadConfig({ ...good, FAKE_NOW: '2026-12-23T10:00:00+05:30' }).FAKE_NOW).toBe('2026-12-23T10:00:00+05:30');
+  });
+
+  it('needs SHARED_TEST_PHONES when the test hooks are on', () => {
+    const { SHARED_TEST_PHONES: _, ...without } = good;
+    expect(() => loadConfig(without)).toThrow(/SHARED_TEST_PHONES/);
+    expect(loadConfig({ ...without, EVAL_HOOKS_ENABLED: 'false' }).SHARED_TEST_PHONES).toEqual([]);
+  });
+
+  it('reads SHARED_TEST_PHONES as a list of 10-digit numbers', () => {
+    const c = loadConfig({ ...good, SHARED_TEST_PHONES: '+91 90000 00001, 09000000002' });
+    expect(c.SHARED_TEST_PHONES).toEqual(['9000000001', '9000000002']);
+  });
+
+  it('refuses a SHARED_TEST_PHONES entry that is not a phone, without showing it', () => {
+    try {
+      loadConfig({ ...good, SHARED_TEST_PHONES: '9000000001,12345' });
+      expect.unreachable();
+    } catch (e) {
+      expect((e as Error).message).toMatch(/SHARED_TEST_PHONES/);
+      expect((e as Error).message).not.toContain('9000000001');
+    }
   });
 
   it('fills fake values with --warm, so the build needs no secrets', () => {

@@ -37,7 +37,7 @@ jobs:
             -e TMS_API_KEY=ci \
             -e TMS_WEBHOOK_SECRET=cicicicicicicicicicicicicicicici \
             -e ENCRYPTION_KEY=$KEY -e PHONE_HASH_KEY=$KEY -e SESSION_SECRET=$KEY \
-            -e EVAL_HOOKS_ENABLED=true -e LLM_MODEL=off -e SYNC_ENABLED=false \
+            -e EVAL_HOOKS_ENABLED=true -e SHARED_TEST_PHONES=9000000000 -e LLM_MODEL=off -e SYNC_ENABLED=false \
             ndr-rescue
           for i in $(seq 1 20); do
             curl --fail --silent http://localhost:8080/health && exit 0

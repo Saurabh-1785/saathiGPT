@@ -1,6 +1,7 @@
 // Reads and checks every environment variable (section 14). Stops with a clear
 // message naming the bad variables. Error messages never contain the values.
 import { z } from 'zod';
+import { normalPhone } from './crypto.ts';
 
 const bool = z.enum(['true', 'false']).transform((v) => v === 'true');
 const int = z.coerce.number().int().nonnegative();
@@ -14,6 +15,16 @@ const databaseUrl = z
   .string()
   .refine((v) => /^postgres(ql)?:\/\//.test(v), 'must start with postgresql://')
   .refine((v) => !v.includes('-pooler'), 'use the Neon direct connection, not the -pooler host');
+
+// Comma-separated phones, each kept as its last 10 digits. The message never shows a value.
+const phoneList = z.string().transform((v, ctx) => {
+  const phones = v.split(',').map((p) => p.trim()).filter(Boolean).map(normalPhone);
+  if (phones.some((p) => p === null)) {
+    ctx.addIssue({ code: 'custom', message: 'each entry must be a 10-digit phone number' });
+    return z.NEVER;
+  }
+  return phones as string[];
+});
 
 const llmModel = z
   .string()
@@ -44,6 +55,8 @@ const schema = z
     PHONE_HASH_KEY: key32,
     SESSION_SECRET: key32,
     EVAL_HOOKS_ENABLED: bool,
+    // The one phone every sandbox NDR shares (section 3.6). Never a real customer's number.
+    SHARED_TEST_PHONES: phoneList.default([]),
 
     LLM_MODEL: llmModel,
     SARVAM_API_KEY: z.string().default(''),
@@ -62,7 +75,7 @@ const schema = z
     POLL_START_DELAY_S: int.default(90),
     PILOT_BRANDS: z
       .string()
-      .default('boAt,Mamaearth,Plum')
+      .default('boAt,Mamaearth,Wakefit')
       .transform((v) => v.split(',').map((s) => s.trim()).filter(Boolean)),
     MAX_AUTO_OPEN: int.default(60),
     GO_LIVE_AT: z.iso.datetime({ offset: true }).default('2026-12-27T12:00:00+05:30'),
@@ -78,6 +91,9 @@ const schema = z
   .superRefine((c, ctx) => {
     if (c.LLM_MODEL.startsWith('sarvam-') && !c.SARVAM_API_KEY) {
       ctx.addIssue({ code: 'custom', path: ['SARVAM_API_KEY'], message: 'is needed when LLM_MODEL is a Sarvam model' });
+    }
+    if (c.EVAL_HOOKS_ENABLED && c.SHARED_TEST_PHONES.length === 0) {
+      ctx.addIssue({ code: 'custom', path: ['SHARED_TEST_PHONES'], message: 'is needed when EVAL_HOOKS_ENABLED is true' });
     }
     if (c.NODE_ENV === 'production' && c.FAKE_NOW) {
       ctx.addIssue({ code: 'custom', path: ['FAKE_NOW'], message: 'must not be set in production' });

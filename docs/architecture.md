@@ -18,3 +18,6 @@ All pages are read before anything is saved, oldest first, and a full read runs 
 
 **23 December. Sandbox NDRs are never retried.** `POST /v1/sandbox/ndr` ignores the Idempotency-Key, so a retry could create a second NDR.
 The demo page makes one call and shows an error if it fails.
+
+**23 December. Opt-out per phone, with one exception.** STOP covers the person, so `phone_hash` is an HMAC of the 10 digits and every shipment with that phone gets its own `opt_out` write.
+The one phone that every sandbox NDR shares is listed in `SHARED_TEST_PHONES`; for it the hash covers the phone and the AWB, so one test STOP does not silence other test customers.
