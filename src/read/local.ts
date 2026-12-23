@@ -52,9 +52,11 @@ function daysIn(clause: string): Found[] {
   take(W.NEXT_WEEK, () => ({ type: 'offset', offsetDays: 7 }));
   take(W.AFTER_N_DAYS, (m) => ({ type: 'offset', offsetDays: Number(m[1] ?? m[2] ?? m[3]) }));
   take(W.DATE_OF_MONTH, (m) => {
-    const month = m[2] ? W.MONTHS.indexOf(m[2].toLowerCase().slice(0, 3)) + 1 : 0;
+    const month = m[2] ? W.monthOf(m[2]) : 0;
     return month ? { type: 'calendar', dayOfMonth: Number(m[1]), month } : { type: 'calendar', dayOfMonth: Number(m[1]) };
   });
+  take(W.MONTH_FIRST, (m) => ({ type: 'calendar', dayOfMonth: Number(m[2]), month: W.monthOf(m[1]!) }));
+  take(W.ORDINAL_DATE, (m) => ({ type: 'calendar', dayOfMonth: Number(m[1]) }));
   for (const { offset, re } of W.DAY_WORDS) take(re, () => ({ type: 'offset', offsetDays: offset }));
   for (const [name, re] of W.WEEKDAY_WORDS) take(re, () => ({ type: 'weekday', weekday: name as Day['weekday'] }));
   return found.sort((a, b) => a.at - b.at);
@@ -204,6 +206,7 @@ export function readLocal(raw: string, ctx: { pendingField?: string | null; addr
   else if (W.ANY_DAY.test(text) && day.type === 'none') day = { type: 'any' };
   const hours = readHours(text, namedSlot);
 
+  const asksDelivery = day.type !== 'none' || slot !== 'none' || hours.hourFrom !== undefined || hours.hourTo !== undefined || W.DELIVERY_VERB.test(text);
   const intents: Intent[] = [];
   let rtoReason: ReadResult['rtoReason'] = 'none';
   const lower = text.toLowerCase();
@@ -212,11 +215,11 @@ export function readLocal(raw: string, ctx: { pendingField?: string | null; addr
   if (W.NOT_ORDERED.test(lower)) {
     intents.push('refuse');
     rtoReason = 'not_ordered';
-  } else if (W.DOES_NOT_WANT.test(lower)) {
+  } else if (W.DOES_NOT_WANT.test(lower) || (W.CHANGED_MIND.test(lower) && !asksDelivery)) {
     intents.push('refuse');
     rtoReason = 'does_not_want';
   }
-  if (W.PAY_ONLINE.test(lower)) intents.push('pay_online');
+  if (W.PAY_ONLINE.test(lower) && !W.NO_ONLINE.test(lower)) intents.push('pay_online');
   const verb = W.DELIVERY_VERB.test(lower);
   const today = day.type === 'offset' && day.offsetDays === 0;
   const wantsDay = (day.type !== 'none' && !today) || (today && (verb || isBareWhen(text))) || day.type === 'now';

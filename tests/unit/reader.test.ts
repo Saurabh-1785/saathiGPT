@@ -79,10 +79,10 @@ describe('7.1 order of checks', () => {
 
   it('6. merge rule 4: when the LLM gives no answer, the local result is used as it is', async () => {
     const { llm, seen } = spyLlm(null);
-    const r = await readMessage('Was in a meeting. tmrw post lunch', { customerNames: [] }, llm);
+    const r = await readMessage('Was in a meeting. tmrw once the kids are back', { customerNames: [] }, llm);
     expect(seen).toHaveLength(1);
     expect(r.route).toBe('local');
-    expect(r.result).toEqual(readLocalFor('Was in a meeting. tmrw post lunch'));
+    expect(r.result).toEqual(readLocalFor('Was in a meeting. tmrw once the kids are back'));
   });
 
   it('6. when the LLM says an address is present, the message is treated as an address from then on', async () => {
@@ -115,7 +115,7 @@ describe('7.1 row 5: the local reader goes first', () => {
   });
 
   it.each([
-    ['a detail is missing and a word is unknown', 'tmrw post lunch'],
+    ['a detail is missing and a word is unknown', 'tmrw once the kids are back'],
     ['no intent found', 'deliver it where my sister lives'],
     ['two intents', 'haan bhai, but shaam ko'],
   ])('%s, %j: the LLM is asked', async (_n, text) => {
@@ -126,7 +126,7 @@ describe('7.1 row 5: the local reader goes first', () => {
 
   it('the merged answer is marked as read by the LLM', async () => {
     const { llm } = spyLlm({ ...llmAnswer, day: { type: 'offset', offsetDays: 2 }, slot: 'afternoon' });
-    const r = await readMessage('tmrw post lunch', { customerNames: [] }, llm);
+    const r = await readMessage('tmrw once the kids are back', { customerNames: [] }, llm);
     expect(r.route).toBe('llm');
     // The local reader found "tmrw"; Sarvam only adds the slot.
     expect(r.result).toMatchObject({ source: 'llm', intents: ['reschedule'], day: { type: 'offset', offsetDays: 1 }, slot: 'afternoon' });

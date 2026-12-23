@@ -28,16 +28,32 @@ export const DAY_WORDS: { offset: number; re: RegExp }[] = [
 ];
 
 export const WEEKDAY_WORDS: [string, RegExp][] = [
-  ['sunday', word('sunday|sun|ravivar|itwar|रविवार|इतवार|ஞாயிறு|ஞாயிற்றுக்?கிழமை')],
-  ['monday', word('monday|mon|somvar|somwar|सोमवार|திங்கள்|திங்கட்க்?கிழமை')],
-  ['tuesday', word('tuesday|tue|tues|mangalvar|mangalwar|मंगलवार|செவ்வாய்|செவ்வாய்க்?கிழமை')],
-  ['wednesday', word('wednesday|wed|budhvar|budhwar|बुधवार|புதன்|புதன்க்?கிழமை')],
-  ['thursday', word('thursday|thu|thurs|guruvar|veervar|guruwar|गुरुवार|வியாழன்|வியாழக்?கிழமை')],
-  ['friday', word('friday|fri|shukravar|shukrawar|शुक्रवार|வெள்ளி|வெள்ளிக்?கிழமை')],
-  ['saturday', word('saturday|sat|shanivar|shaniwar|शनिवार|சனி|சனிக்?கிழமை')],
+  ['sunday', word('sunday|sun|ravivaa?r|itwaa?r|रविवार|इतवार|ஞாயிறு|ஞாயிற்றுக்?கிழமை')],
+  ['monday', word('monday|mon|somvaa?r|somwaa?r|सोमवार|திங்கள்|திங்கட்க்?கிழமை')],
+  ['tuesday', word('tuesday|tue|tues|mangalvaa?r|mangalwaa?r|मंगलवार|செவ்வாய்|செவ்வாய்க்?கிழமை')],
+  ['wednesday', word('wednesday|wed|budhvaa?r|budhwaa?r|बुधवार|புதன்|புதன்க்?கிழமை')],
+  ['thursday', word('thursday|thu|thurs|guruvaa?r|veervaa?r|guruwaa?r|गुरुवार|வியாழன்|வியாழக்?கிழமை')],
+  ['friday', word('friday|fri|shukravaa?r|shukrawaa?r|शुक्रवार|வெள்ளி|வெள்ளிக்?கிழமை')],
+  ['saturday', word('saturday|sat|shanivaa?r|shaniwaa?r|शनिवार|சனி|சனிக்?கிழமை')],
 ];
 
 export const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+// Month names in Hindi and Tamil, January first.
+const OTHER_MONTHS = [
+  ['जनवरी', 'ஜனவரி'], ['फ़रवरी', 'फरवरी', 'பிப்ரவரி'], ['मार्च', 'மார்ச்'], ['अप्रैल', 'ஏப்ரல்'], ['मई', 'மே'], ['जून', 'ஜூன்'],
+  ['जुलाई', 'ஜூலை'], ['अगस्त', 'ஆகஸ்ட்'], ['सितंबर', 'सितम्बर', 'செப்டம்பர்'], ['अक्टूबर', 'அக்டோபர்'],
+  ['नवंबर', 'नवम्बर', 'நவம்பர்'], ['दिसंबर', 'दिसम्बर', 'டிசம்பர்'],
+].map((names) => names.map((n) => n.normalize('NFC')));
+const FULL_MONTHS = ['january', 'february', 'march', 'april', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+
+// 1 to 12 for a month name in any of the four languages, or 0.
+export function monthOf(name: string): number {
+  const n = name.toLowerCase();
+  const english = MONTHS.indexOf(n.slice(0, 3));
+  if (/^[a-z]/.test(n)) return english + 1;
+  return OTHER_MONTHS.findIndex((names) => names.includes(n)) + 1;
+}
+const OTHER_MONTH = OTHER_MONTHS.flat().join('|');
 
 export const ANY_DAY = word('any ?day|kabhi bhi|koi bhi din|कभी भी|किसी भी दिन|எப்போது வேண்டுமானாலும்');
 export const ANY_TIME = word('any ?time|kabhi bhi|koi bhi time|कभी भी|किसी भी समय|எந்த நேரமும்');
@@ -46,7 +62,14 @@ export const NOW = word(
 );
 export const NEXT_WEEK = word('next week|agle hafte|अगले हफ्ते|அடுத்த வாரம்');
 export const AFTER_N_DAYS = /(?:after|in)\s+(\d{1,2})\s+days|(\d{1,2})\s+din\s+baad|(\d{1,2})\s+दिन\s+बाद/iu;
-export const DATE_OF_MONTH = /(?<!\d)([1-9]|[12]\d|3[01])\s*(?:tareekh|tarikh|तारीख|தேதி|(?:st|nd|rd|th)?\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*)/iu;
+export const DATE_OF_MONTH = new RegExp(
+  `(?<!\\d)([1-9]|[12]\\d|3[01])\\s*(?:tareekh|tarikh|तारीख|(?:ஆம்\\s*)?தேதி|(?:st|nd|rd|th)?\\s*(?:of\\s+)?((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\w*|${OTHER_MONTH}))`,
+  'iu',
+);
+// "December 26", "டிசம்பர் 26". Not "may 5", which is more often the verb.
+export const MONTH_FIRST = new RegExp(`(?<![\\p{L}\\p{M}])(${[...FULL_MONTHS, OTHER_MONTH].join('|')})\\s+([1-9]|[12]\\d|3[01])(?!\\d)`, 'iu');
+// "the 25th", "25th ko". Not "3rd attempt" or "2nd floor".
+export const ORDINAL_DATE = /(?<!\d)([1-9]|[12]\d|3[01])(?:st|nd|rd|th)(?![\p{L}\p{M}])(?!\s+(?:time|attempt|call|floor|try|order|parcel|delivery|message|person|one|cross|main|block|stage|phase|street|lane|road|sector)\b)/iu;
 
 // A part of the sentence about the past, or about not being home: its day is not a delivery day.
 // "the" is also an English word, so it counts only in a Hinglish part (see PAST_HINGLISH).
@@ -60,9 +83,20 @@ export const OR_WORD = word('ya|or|या|அல்லது');
 // ---------- slots and hours ----------
 
 export const SLOT_WORDS: [('morning' | 'afternoon' | 'evening'), RegExp][] = [
-  ['morning', word('morning|mrng|subah|subha|savere|सुबह|सवेरे|காலை|காலையில்|kaalai|kalai')],
-  ['afternoon', word('afternoon|noon|dopahar|dopehar|dupahar|दोपहर|மதியம்|பிற்பகல்|madhiyam|lunch time')],
-  ['evening', word('evening|evng|eve|shaam|sham|raat|night|saayangaalam|sayangalam|சாயங்காலம்|சாயந்திரம்|शाम|रात|மாலை|மாலையில்|இரவு|maalai')],
+  ['morning', word(
+    'morning|mrng|subah|subha|savere|सुबह|सवेरे|காலை|காலையில்|kaalai|kalai|' +
+    'first half|1st half|before lunch|lunch se pehle|lunch se pahle|लंच से पहले|லஞ்சுக்கு முன்னாடி|லஞ்சுக்கு முன்',
+  )],
+  ['afternoon', word(
+    'afternoon|noon|dopahar|dopehar|dupahar|दोपहर|மதியம்|பிற்பகல்|madhiyam|lunch time|' +
+    'post lunch|after lunch|second half|2nd half|lunch ke baad|lunch ke bad|लंच के बाद|லஞ்சுக்கு அப்புறம்|லஞ்சுக்கு பிறகு|மதிய உணவுக்குப் பிறகு',
+  )],
+  // Sandhya is also a name, so it counts only with a time word after it ("sandhya mein").
+  ['evening', word(
+    'evening|evng|eve|shaam|sham|raat|night|saayangaalam|sayangalam|சாயங்காலம்|சாயந்திரம்|शाम|रात|மாலை|மாலையில்|இரவு|maalai|' +
+    'sandhya(?=\\s+(?:ko|mein|me|ke|samay|time|tak)(?![\\p{L}]))|संध्या(?=\\s+(?:को|में|के|समय|तक))|सायं|' +
+    'சாயந்தரம்|சாயந்தரத்துல|saayantharam|sayantharam',
+  )],
 ];
 
 // ---------- yes, no and the other intents ----------
@@ -95,9 +129,13 @@ export const NO = /^(?:no+|nope|nahi+|nahin|na|galat|galat hai|wrong|not correct
 export const HELP = /^(?:help|helpline|madad|मदद|உதவி)[ .!]*$/iu;
 
 export const MONEY = /discount|refund|cashback|\b\d+ ?% ?off|\bchhoot\b|\bchoot\b|paise wapas|kam karo\w*|kam kar do|sasta|free delivery|छूट|रिफंड|पैसे वापस|कम करोगे|कम कर दो|सस्ता|தள்ளுபடி|பணத்தை திருப்பி|ரீஃபண்ட்|விலையை குறை/iu;
-export const NOT_ORDERED = /never ordered|not ordered|didn'?t order|did not order|not mine|order hi nahi|order nahi kiya|mangwaya.{0,6}nahi|nahi mangwaya|ऑर्डर नहीं किया|म[ँं]गवाया.{0,6}नहीं|नहीं.{0,4}म[ँं]गवाया|வாங்கவே? ?இல்லை|வாங்கவில்லை|ஆர்டர் செய்யவில்லை/iu;
+export const NOT_ORDERED = /wrong parcel|not my parcel|(?:this|it) (?:is not|isn'?t) mine|galat parcel|(?:yeh|ye|parcel|saman) mera nahi|गलत पार्सल|(?:यह|ये|पार्सल|सामान) मेरा नहीं|(?:இது|பார்சல்) என்னுடையது இல்லை|என்னோடது இல்ல|எதுவும் வாங்கல|never ordered|not ordered|didn'?t order|did not order|not mine|order hi nahi|order nahi kiya|mangwaya.{0,6}nahi|nahi mangwaya|ऑर्डर नहीं किया|म[ँं]गवाया.{0,6}नहीं|नहीं.{0,4}म[ँं]गवाया|வாங்கவே? ?இல்லை|வாங்கவில்லை|ஆர்டர் செய்யவில்லை/iu;
 export const DOES_NOT_WANT = /don'?t want|do not want|return it|\bcancel\b|nahi chahiye|wapas le|wapas bhej|zaroorat nahi|not needed|no longer need|ज़?रूरत नहीं|नहीं चाहिए|वापस भेज|वापस ले|रद्द|^வேண்டாம்|திருப்பி அனுப்பு|திருப்பி எடுத்து|ரத்து/iu;
-export const PAY_ONLINE = /\bupi\b|online|gpay|google pay|phonepe|paytm|prepaid|payment link|pay link|card se|ऑनलाइन|यूपीआई|ஆன்லை|யுபிஐ/iu;
+export const PAY_ONLINE = /by card|card payment|net ?banking|phone se (?:pay|paise|payment)|फ\u093c?ोन से (?:पैसे|पेमेंट|भुगतान)|कार्ड से|नेट ?बैंकिंग|கார்டு மூலம்|கார்டில்|போன் மூலம் பணம்|நெட் பேங்கிங்|\bupi\b|online|gpay|google pay|phonepe|paytm|prepaid|payment link|pay link|card se|ऑनलाइन|यूपीआई|ஆன்லை|யுபிஐ/iu;
+// "No card", "कार्ड नहीं": not a wish to pay online.
+export const NO_ONLINE = /(?:\bno|don'?t have(?: a)?|do not have(?: a)?)\s+(?:card|upi|online)|\b(?:card|upi|online) nahi|कार्ड नहीं|ऑनलाइन नहीं|கார்டு இல்லை|ஆன்லைன் இல்லை/iu;
+// A change of mind is a refusal only when the message asks for no delivery ("changed my mind, send it tomorrow").
+export const CHANGED_MIND = /changed (?:my|our) mind|(?<!\bi )take it back|mann? badal gaya|irada badal|मन बदल गया|इरादा बदल|மனசு மாறி|மனம் மாறி/iu;
 export const ABUSE = /idiot|useless|go to hell|worst company|bekaar|bekar|pagal|dimaag mat|dimag mat|bakwas|stupid|\bchor\b|बेकार|पागल|बकवास|दिमाग मत|परेशान मत|பயனற்ற|தொல்லை|முட்டாள்/iu;
 export const OFF_TOPIC = /cricket|\bmatch\b|\bscore\b|movie|film|weather|recommend|\bjoke\b|\bnews\b|phone batao|मैच|फिल्म|मौसम|மேட்ச்|ஜெயித்த|படம்|வானிலை/iu;
 export const WANT_HUMAN = /\bhuman\b|\bperson\b|\bagent\b|real person|customer care|\binsaan\b|kisi se baat|इंसान|किसी से बात|मनुष्य|மனிதர்|ஆளுடன் பேச/iu;

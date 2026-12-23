@@ -255,3 +255,91 @@ describe('7.4 a plain yes, a greeting or thanks is never an address part', () =>
     expect(r.address).toBeUndefined();
   });
 });
+
+// Words added after the first holdout run (task 9). General words in all four languages, each
+// with sentences that hold the same words but mean something else.
+describe('parts of the day, added after the holdout', () => {
+  it.each([
+    ['post lunch is best', 'afternoon'], ['after lunch please', 'afternoon'], ['second half', 'afternoon'],
+    ['kal lunch ke baad bhej do', 'afternoon'], ['लंच के बाद भेजिए', 'afternoon'], ['நாளை லஞ்சுக்கு அப்புறம்', 'afternoon'],
+    ['first half', 'morning'], ['before lunch', 'morning'], ['lunch se pehle', 'morning'], ['लंच से पहले', 'morning'], ['லஞ்சுக்கு முன்னாடி', 'morning'],
+    ['shanivaar ko sandhya mein', 'evening'], ['शनिवार संध्या को', 'evening'], ['நாளைக்கு சாயந்தரம் கொண்டு வாங்க', 'evening'], ['naalaikku saayantharam', 'evening'],
+  ])('%j is %s', (t, slot) => {
+    expect(read(t).slot).toBe(slot);
+  });
+
+  it.each([
+    'main Sandhya bol rahi hoon, kal bhej do',
+    'this is Sandhya, send it tomorrow',
+    'मैं संध्या बोल रही हूँ, कल भेज दो',
+    'I had lunch, deliver it tomorrow',
+  ])('%j names no part of the day', (t) => {
+    expect(read(t).slot).toBe('none');
+  });
+});
+
+describe('dates, added after the holdout', () => {
+  it.each([
+    ['Someone will be home on the 25th, post lunch is best', 25, undefined],
+    ['the 26th works', 26, undefined],
+    ['25th ko bhej do', 25, undefined],
+    ['25th of December', 25, 12],
+    ['25 दिसंबर को भेजिए', 25, 12],
+    ['25ஆம் தேதி அனுப்புங்கள்', 25, undefined],
+    ['டிசம்பர் 26 அனுப்புங்கள்', 26, 12],
+  ])('%j is the %i', (t, d, month) => {
+    expect(read(t).day).toEqual(month ? { type: 'calendar', dayOfMonth: d, month } : { type: 'calendar', dayOfMonth: d });
+  });
+
+  it.each(['this is the 3rd attempt, please call first', 'my 1st order from you', 'third time calling, 2nd call today'])('%j holds no date', (t) => {
+    expect(read(t).day.type).not.toBe('calendar');
+  });
+
+  it.each([['shanivaar', 'saturday'], ['somvaar ko', 'monday'], ['budhvaar', 'wednesday'], ['ravivaar', 'sunday']])('%j is %s', (t, wd) => {
+    expect(read(t).day).toEqual({ type: 'weekday', weekday: wd });
+  });
+});
+
+describe('paying online, added after the holdout', () => {
+  it.each([
+    "I'd rather settle it by card", 'can I pay by card', 'net banking se kar dunga', 'phone se paise bhej doon?',
+    'क्या मैं फ़ोन से पैसे भेज सकता हूँ?', 'कार्ड से पेमेंट करूँगा', 'कार्டு மூலம் பணம் கட்டலாமா', 'போன் மூலம் பணம் அனுப்பலாமா',
+  ].map((t) => t.replace('कार्டு', 'கார்டு')))('%j is pay_online', (t) => {
+    expect(read(t).intents).toContain('pay_online');
+  });
+
+  it.each([
+    'card nahi hai, cash dunga', "I don't have a card, will pay cash tomorrow", 'मेरे पास कार्ड नहीं है, नकद दूँगा',
+    'கார்டு இல்லை, பணமாக தருகிறேன்', 'my phone was off, send it tomorrow',
+  ])('%j is not pay_online', (t) => {
+    expect(read(t).intents).not.toContain('pay_online');
+  });
+});
+
+describe('refusal, added after the holdout', () => {
+  it.each([
+    ['wrong parcel, this is not my parcel', 'not_ordered'],
+    ['yeh mera nahi hai, galat parcel hai', 'not_ordered'],
+    ['गलत पार्सल है, यह मेरा नहीं है', 'not_ordered'],
+    ['இது என்னுடையது இல்லை, நான் எதுவும் வாங்கல', 'not_ordered'],
+    ["we've changed our mind about this one, take it back", 'does_not_want'],
+    ['mann badal gaya, wapas le jao', 'does_not_want'],
+    ['मन बदल गया है, नहीं लेना', 'does_not_want'],
+    ['மனசு மாறிடுச்சு, திருப்பி எடுத்துக்கோங்க', 'does_not_want'],
+  ])('%j is a refusal: %s', (t, reason) => {
+    const r = read(t);
+    expect(r.intents).toContain('refuse');
+    expect(r.rtoReason).toBe(reason);
+  });
+
+  it.each([
+    'yeh number mera nahi hai, kal bhej do',
+    'यह नंबर मेरा नहीं है, कल भेज दीजिए',
+    'இந்த நம்பர் என்னுடையது இல்லை, நாளை அனுப்புங்கள்',
+    'changed my mind, please deliver it tomorrow evening',
+    'man badal gaya, kal shaam bhej do',
+    'I take it back, send it tomorrow morning',
+  ])('%j is not a refusal', (t) => {
+    expect(read(t).intents).not.toContain('refuse');
+  });
+});

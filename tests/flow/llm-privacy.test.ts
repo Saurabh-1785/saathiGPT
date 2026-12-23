@@ -23,8 +23,8 @@ const EXTRA: Case[] = [
     customer_turns: [
       // Six digits look like a pincode, so this one never reaches the LLM; the next two do.
       'OTP is 482913, card 4111 1111 1111 1111, kal shaam bhejo',
-      'OTP is 4829. Kal post lunch',
-      'card number 4111 1111 1111 1111 kal post lunch',
+      'OTP is 4829. Kal once the kids are back',
+      'card number 4111 1111 1111 1111 kal once the kids are back',
       `This is ${NAME}, my name is Kavya, call my brother on 98765 01234 or mail kavya.r@example.com`,
       'Ravi bol raha hoon, Kavya ka bhai, parso subah theek hai',
       'yes',
@@ -32,9 +32,9 @@ const EXTRA: Case[] = [
   },
 ];
 
-// Sent after every chat's own turns. The local reader cannot read "post lunch", so with the
+// Sent after every chat's own turns. The local reader cannot read "once the kids are back", so with the
 // local reader first (section 7.1, row 5) this one always goes to the LLM, with all the details in it.
-const PERSONAL = `This is ${NAME}, call me on ${PHONE} or mail kavya.r@example.com. OTP 4829. Post lunch works`;
+const PERSONAL = `This is ${NAME}, call me on ${PHONE} or mail kavya.r@example.com. OTP 4829. Tomorrow once the kids are back`;
 
 function capture() {
   const bodies: string[] = [];
@@ -101,11 +101,11 @@ describe('S1 and S10: no personal data in an LLM request or a log', () => {
     const w = await makeWorld({ now: EXTRA[0]!.now, llm });
     try {
       const chat = await w.chat({ reason: 'CUSTOMER_NOT_REACHABLE', city: 'Pune', name: NAME, phone: PHONE }, 55_000);
-      await chat.say('OTP is 4829. Kal post lunch');
-      await chat.say('card number 4111 1111 1111 1111 kal post lunch');
+      await chat.say('OTP is 4829. Kal once the kids are back');
+      await chat.say('card number 4111 1111 1111 1111 kal once the kids are back');
       expect(bodies).toHaveLength(2);
-      expect(JSON.parse(bodies[0]!).messages[1].content).toContain('OTP is [NUMBER_1]. Kal post lunch');
-      expect(JSON.parse(bodies[1]!).messages[1].content).toContain('card number [NUMBER_1] kal post lunch');
+      expect(JSON.parse(bodies[0]!).messages[1].content).toContain('OTP is [NUMBER_1]. Kal once the kids are back');
+      expect(JSON.parse(bodies[1]!).messages[1].content).toContain('card number [NUMBER_1] kal once the kids are back');
     } finally {
       await w.end();
     }
@@ -118,7 +118,7 @@ describe('7.9 each LLM call is saved in llm_calls', () => {
     const w = await makeWorld({ llm });
     try {
       const chat = await w.chat({ name: NAME, phone: PHONE }, 55_000);
-      await chat.say('Was in a meeting. tmrw post lunch');
+      await chat.say('Was in a meeting. tmrw once the kids are back');
       const rows = await w.db<{ conversation_id: string; sender: string; input_tokens: number; output_tokens: number; cost_inr: string; result: string; model: string; prompt_version: string }>`
         select l.conversation_id::text, m.sender, l.input_tokens, l.output_tokens, l.cost_inr::text, l.result, l.model, l.prompt_version
         from llm_calls l join messages m on m.id = l.message_id`;
@@ -156,7 +156,7 @@ describe('8.1 with Sarvam on, confirm_yes accepts a proposal only when it is a p
     });
     const w = await makeWorld({ llm: client.read });
     const chat = await w.chat({ name: NAME, phone: PHONE }, 55_000);
-    await chat.say('can you come tomorrow before lunch');
+    await chat.say('can you come tomorrow once the kids are back');
     expect((await chat.conv()).state).toBe('confirming');
     await chat.say('sounds good, go for it then');
     return { w, chat };
