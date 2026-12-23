@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      LLM_MODEL: fake
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t ndr-rescue .
+      - name: Start the image with fake settings and check /health
+        run: |
+          KEY=$(head -c 32 /dev/urandom | base64)
+          docker run -d --name app -p 8080:8080 \
+            -e PUBLIC_URL=http://localhost:8080 \
+            -e DATABASE_URL=postgresql://ci:ci@localhost:5432/ci \
+            -e TMS_BASE_URL=http://localhost:9 \
+            -e TMS_API_KEY=ci \
+            -e TMS_WEBHOOK_SECRET=cicicicicicicicicicicicicicicici \
+            -e ENCRYPTION_KEY=$KEY -e PHONE_HASH_KEY=$KEY -e SESSION_SECRET=$KEY \
+            -e EVAL_HOOKS_ENABLED=true -e LLM_MODEL=off -e SYNC_ENABLED=false \
+            ndr-rescue
+          for i in $(seq 1 20); do
+            curl --fail --silent http://localhost:8080/health && exit 0
+            sleep 1
+          done
+          docker logs app
+          exit 1

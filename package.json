@@ -1,0 +1,42 @@
+{
+  "name": "dellivery-ndr-rescue",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.24.0 <25"
+  },
+  "scripts": {
+    "dev": "vite & node --env-file-if-exists=.env --watch src/server.ts",
+    "build": "tsc --noEmit && vite build && node scripts/bundle.ts",
+    "start": "node dist/server.mjs",
+    "warm": "node dist/server.mjs --warm",
+    "test": "vitest run",
+    "eval": "node --env-file-if-exists=.env eval/run.ts",
+    "probe": "node --env-file-if-exists=.env scripts/probe-tms.ts",
+    "seed": "node --env-file-if-exists=.env scripts/seed.ts",
+    "register-webhook": "node --env-file-if-exists=.env scripts/register-webhook.ts",
+    "purge": "node --env-file-if-exists=.env scripts/purge.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "11.1.6",
+    "@fastify/rate-limit": "11.3.1",
+    "@fastify/static": "11.0.0",
+    "fastify": "5.12.10",
+    "fastify-type-provider-zod": "7.0.0",
+    "pino": "10.4.0",
+    "postgres": "4.3.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
+    "@tanstack/react-query": "5.108.9",
+    "@types/node": "24.19.5",
+    "esbuild": "0.28.2",
+    "react": "19.3.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.1.2",
+    "vite": "8.4.5",
+    "vitest": "5.1.2"
+  }
+}

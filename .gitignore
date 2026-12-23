@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.cache/
+data/
+spec/
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+CLAUDE.local.md
+*.log
+.DS_Store
+*.zip

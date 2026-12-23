@@ -1,0 +1,43 @@
+// The only place that reads the system time. India has one fixed offset (+05:30)
+// and no daylight saving, so Indian dates are the UTC parts of (time + 5 h 30 min).
+
+const IST_OFFSET_MS = 330 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+let source: () => Date = () => new Date();
+
+export function now(): Date {
+  return source();
+}
+
+export function fixClock(iso: string): void {
+  const fixed = Date.parse(iso);
+  if (Number.isNaN(fixed)) throw new Error('fixClock: not a date');
+  source = () => new Date(fixed);
+}
+
+export function useRealClock(): void {
+  source = () => new Date();
+}
+
+function shifted(at: Date): Date {
+  return new Date(at.getTime() + IST_OFFSET_MS);
+}
+
+// Indian calendar date as YYYY-MM-DD.
+export function istDate(at: Date = now()): string {
+  return shifted(at).toISOString().slice(0, 10);
+}
+
+export function istHour(at: Date = now()): number {
+  return shifted(at).getUTCHours();
+}
+
+export function addDays(day: string, n: number): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+}
+
+// 0 is Sunday, 6 is Saturday.
+export function weekday(day: string): number {
+  return new Date(`${day}T00:00:00Z`).getUTCDay();
+}

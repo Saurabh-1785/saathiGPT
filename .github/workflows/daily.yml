@@ -1,0 +1,19 @@
+name: daily
+
+# 09:00 IST. GitHub emails the repository owner when a scheduled run fails.
+on:
+  schedule:
+    - cron: '30 3 * * *'
+  workflow_dispatch:
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Open /health
+        env:
+          URL: ${{ vars.LIVE_URL }}
+        run: |
+          if [ -z "$URL" ]; then echo "Set the repository variable LIVE_URL"; exit 1; fi
+          curl --fail --max-time 60 "$URL/health"
