@@ -79,3 +79,9 @@ Closing gives the chat back to the bot, so a later real request is answered (row
 
 **24 December. Full phone numbers.** Every new NDR saves the phone encrypted; older shipments read it from the TMS at the first "Show phone". `ops_users.phone_access` (migration 0004) is off for the judges' account.
 `GET .../phone` also needs the `X-Requested-With` header, because it writes a `phone_viewed` event.
+
+**24 December. The visitor's address.** The login, `/demo` and test-hook limits count the last `X-Forwarded-For` entry, the one Northflank adds (its docs: existing entries are kept, the connecting address goes at the end). `TRUSTED_PROXY_HOPS` is 1; "trust all" let a forged address reset every limit.
+Fastify 5.12 ignores a plain number for `trustProxy`, so the hop count is a small function. `npm run check-client-ip` tests a running app; run it again after a move to another host.
+
+**24 December. Page headers.** Every answer has the Content-Security-Policy and `nosniff` of section 11.7 (`src/routes/headers.ts`): scripts only from our own files, no framing.
+Only `/` and `/ops` may add inline styles, because shadcn/ui dialogs and menus do; scripts are never inline anywhere.

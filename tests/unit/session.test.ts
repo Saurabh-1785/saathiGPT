@@ -44,7 +44,8 @@ describe('the session cookie', () => {
     const [payload, mac] = value.split('.') as [string, string];
     const admin = Buffer.from(Buffer.from(payload, 'base64url').toString().replace('agent', 'admin')).toString('base64url');
     expect(sessions.read(`${admin}.${mac}`)).toBeNull();
-    expect(sessions.read(`${payload}.${mac.slice(0, -2)}AA`)).toBeNull();
+    // The first character, so the signature always really changes.
+    expect(sessions.read(`${payload}.${mac[0] === 'A' ? 'B' : 'A'}${mac.slice(1)}`)).toBeNull();
     expect(createSessions(Buffer.alloc(32, 8).toString('base64')).read(value)).toBeNull();
     for (const bad of [undefined, '', '.', 'a.b', payload]) expect(sessions.read(bad)).toBeNull();
   });

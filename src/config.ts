@@ -55,6 +55,8 @@ const schema = z
     PHONE_HASH_KEY: key32,
     SESSION_SECRET: key32,
     EVAL_HOOKS_ENABLED: bool,
+    // Proxies between the visitor and the app: 1 on Northflank (src/routes/client-ip.ts).
+    TRUSTED_PROXY_HOPS: z.coerce.number().int().min(1).max(5).default(1),
     // The one phone every sandbox NDR shares (section 3.6). Never a real customer's number.
     SHARED_TEST_PHONES: phoneList.default([]),
 

@@ -15,13 +15,15 @@ export type LogFields = {
   first_db_ms?: number;
   port?: number;
   count?: number;
+  // Whether a forged X-Forwarded-For entry was taken for the visitor (src/routes/client-ip.ts).
+  forged_used?: boolean;
   // Field names only, never values: the shape of an unknown webhook payload (sandbox check 12).
   fields?: string[];
 };
 
 const ALLOWED = new Set<string>([
   'req_id', 'route', 'conversation_id', 'awb', 'status', 'duration_ms',
-  'code', 'error', 'startup_ms', 'first_db_ms', 'port', 'count', 'fields',
+  'code', 'error', 'startup_ms', 'first_db_ms', 'port', 'count', 'fields', 'forged_used',
 ]);
 
 const EMAIL = /[\w.+-]+@[\w-]+(\.[\w-]+)+/g;

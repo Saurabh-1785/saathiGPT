@@ -20,9 +20,11 @@ import { llmFromConfig } from './llm/client.ts';
 import { log } from './log.ts';
 import { authRoutes } from './routes/auth.ts';
 import { chatRoutes } from './routes/chat.ts';
+import { trustHops } from './routes/client-ip.ts';
 import { demoRoutes } from './routes/demo.ts';
 import { errorHandling } from './routes/errors.ts';
 import { evalRoutes } from './routes/eval.ts';
+import { pageHeaders } from './routes/headers.ts';
 import { healthRoutes } from './routes/health.ts';
 import { opsRoutes } from './routes/ops.ts';
 import { staticRoutes } from './routes/static.ts';
@@ -150,6 +152,7 @@ export function createServices(o: { config: Config; db: Db; tmsFetch?: typeof fe
       secret: config.TMS_WEBHOOK_SECRET,
       onHint: (body: unknown) => sync.later(() => syncReady().then(() => sync.hint(body))),
     },
+    trustedProxies: config.TRUSTED_PROXY_HOPS,
     webRoot: resolve('dist/web'),
     hooks: {
       enabled: config.EVAL_HOOKS_ENABLED,
@@ -164,7 +167,7 @@ export type Services = ReturnType<typeof createServices>;
 
 // Without services only /health is served.
 export function buildServer(services?: Services) {
-  const app = Fastify({ logger: false, bodyLimit: BODY_LIMIT, trustProxy: true });
+  const app = Fastify({ logger: false, bodyLimit: BODY_LIMIT, trustProxy: trustHops(services?.trustedProxies ?? 1) });
 
   app.addHook('onResponse', async (req, reply) => {
     const route = req.routeOptions.url ?? 'unknown';
@@ -172,6 +175,7 @@ export function buildServer(services?: Services) {
     log.info('request', { req_id: req.id, route, status: reply.statusCode, duration_ms: Math.round(reply.elapsedTime) });
   });
 
+  pageHeaders(app);
   errorHandling(app);
   healthRoutes(app);
   if (!services) return app;
