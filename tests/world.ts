@@ -2,7 +2,7 @@
 // with no LLM. Used by the flow tests and by eval/run.ts.
 import { now, runClockFrom, useRealClock } from '../src/clock.ts';
 import { createEngine } from '../src/chat/engine.ts';
-import { createPhoneHasher } from '../src/crypto.ts';
+import { createCipher, createPhoneHasher } from '../src/crypto.ts';
 import type { Db } from '../src/db/client.ts';
 import * as q from '../src/db/queries.ts';
 import type { LlmReader } from '../src/read/reader.ts';
@@ -76,12 +76,13 @@ export async function makeWorld(opts: { now?: string; llm?: LlmReader | null } =
   const main = copy('world', { tenant });
   const { tms, writes, engine, scheduler, timers, drain } = main;
   const hashPhone = createPhoneHasher(Buffer.alloc(32, 1).toString('base64'), []);
+  const { encrypt } = createCipher(Buffer.alloc(32, 1).toString('base64'));
 
   // `allowedActions` sets the brand's actions before the chat starts (section 8.11).
   async function chat(o: ChatOptions = {}, deadlineMs = 5000, allowedActions?: string[]) {
     const ndr = fake.addNdr(KEY, { brand: 'boAt', ...o });
     const record = (await tms.findNdr(tenant, ndr.awb, { priority: 2 }))!;
-    const ids = await ingestNdr(db, { hashPhone, pilotBrands: ['boAt'] }, tenantId, record, 'eval');
+    const ids = await ingestNdr(db, { hashPhone, encrypt, pilotBrands: ['boAt'] }, tenantId, record, 'eval');
     if (allowedActions) {
       await db`update brands set allowed_actions = string_to_array(${allowedActions.join(',')}, ',') where name = ${record.brand}`;
     }

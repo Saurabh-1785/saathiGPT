@@ -27,7 +27,8 @@ export type Step =
   | { kind: 'confirm'; key: string; text: string; actions: Action[]; hasAddress?: boolean }
   | { kind: 'handoff'; reason: 'pincode_city' | 'pincode_unserviceable' | 'unclear' | 'other' };
 
-const RTO_REASON = { not_ordered: 'Customer says not ordered', does_not_want: 'Customer does not want it', other: 'Customer refused, other reason' };
+// The reasons the TMS gets (section 8.9). The console offers the same three.
+export const RTO_REASON = { not_ordered: 'Customer says not ordered', does_not_want: 'Customer does not want it', other: 'Customer refused, other reason' };
 const NOTE = 'Booked by customer on chat';
 
 function daysBetween(from: string, to: string): number {

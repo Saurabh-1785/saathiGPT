@@ -4,15 +4,19 @@ import { randomBytes } from 'node:crypto';
 import { istDate, now } from '../clock.ts';
 import type { Db } from '../db/client.ts';
 import * as q from '../db/queries.ts';
-import { noteSeq } from '../live.ts';
+import { noteSeq, noteWriter } from '../live.ts';
 import { historyLines, lastQuestion, proposalSummary, type PromptFacts } from '../llm/prompt.v1.ts';
+import { maskText } from '../read/mask.ts';
 import { readMessage, type LlmReader, type ReadResult } from '../read/reader.ts';
 import { THANKS } from '../read/words.ts';
 import type { SlotCloses, Slot } from '../rules/dates.ts';
+import type { OpsUser } from '../session.ts';
 import type { TmsClient, TmsTenant } from '../tms/client.ts';
 import type { RunResult, WriteService } from '../write/service.ts';
 import { openingLanguages, replyLanguage } from './language.ts';
+import { actionText, checkedAction, type OpsAction } from './ops-action.ts';
 import { actionLine, bookingBody, fillWithDefaults, mergeRead, newDateOffer, nextStep, type Step, type StepContext } from './proposals.ts';
+import { heldChat, inProgress, optedOut, Refusal, superseded } from './refusal.ts';
 import { sendBot, type Outgoing } from './send.ts';
 import { assertMove, type State } from './states.ts';
 import { ADDRESS_PROBLEM, DONE_WORD, formatDay, type Lang, render, renderOpening, slotName, type TemplateKey, type Tone } from './templates.ts';
@@ -42,6 +46,8 @@ type Turn = {
   step: StepContext;
 };
 
+const OPEN = new Set(['queued', 'sending', 'unknown']);
+const NO_TIMER = { nextAction: null, nextActionAt: null } as const;
 const REQUEST = new Set(['reschedule', 'pay_online', 'refuse', 'fix_address', 'wants_delivery']);
 const DELIVERY = new Set(['reschedule', 'pay_online', 'fix_address', 'wants_delivery']);
 const MESSAGES_WORD = /\b(?:messages?|msgs?|sms|texts?)\b|मैसेज|संदेश|செய்தி|மெசேஜ்/iu;
@@ -224,8 +230,8 @@ export function createEngine(deps: EngineDeps) {
     if (!proposal) return repeatResult(t);
     const accepted = await writes.acceptYes({ conversationId: t.c.id, proposalId: proposal.id, messageId: t.messageId });
     if (accepted.verdict === 'human') return handoff(t, accepted.reason === 'needs_human' ? 'write_failed' : 'change_after_booking');
-    if (accepted.verdict === 'opted_out') {
-      // The phone said STOP on another chat: nothing is sent or saved here.
+    if (accepted.verdict === 'opted_out' || accepted.verdict === 'human_mode') {
+      // The phone said STOP on another chat, or a person took over first: nothing is sent or saved here.
       t.finished = true;
       t.out = [];
       return;
@@ -527,7 +533,8 @@ export function createEngine(deps: EngineDeps) {
           customerNames: [c.customer_name], pendingField: c.pending_field, addressChat: c.reason_code === 'ADDRESS_ISSUE',
           deadlineAt: opts.deadlineAt, llmFacts: () => llmFacts(c),
         },
-        deps.llm,
+        // While a person has the chat, only the STOP rules read the message.
+        c.mode === 'human' ? null : deps.llm,
       );
       const msg = await q.insertMessage(db, {
         conversationId, sender: 'customer', body: text, bodyMasked: String(read.masked), hasAddress: read.hasAddress, clientMsgId: opts.clientMsgId ?? null,
@@ -537,10 +544,12 @@ export function createEngine(deps: EngineDeps) {
       const ev = (type: string, data: Record<string, unknown>) =>
         q.insertEvent(db, { tenantId: c.tenant_id, shipmentId: c.shipment_id, conversationId, type, actor: 'customer', data });
       await ev('message_received', { seq: msg.seq, has_address: read.hasAddress });
-      await q.insertEvent(db, {
-        tenantId: c.tenant_id, shipmentId: c.shipment_id, conversationId, type: 'message_read', actor: 'agent',
-        data: { intents: read.result.intents, reader: read.route, confidence: read.result.confidence },
-      });
+      if (c.mode === 'agent') {
+        await q.insertEvent(db, {
+          tenantId: c.tenant_id, shipmentId: c.shipment_id, conversationId, type: 'message_read', actor: 'agent',
+          data: { intents: read.result.intents, reader: read.route, confidence: read.result.confidence },
+        });
+      }
       await q.noteCustomerMessage(db, conversationId);
 
       if (c.state === 'opted_out') {
@@ -561,9 +570,21 @@ export function createEngine(deps: EngineDeps) {
 
       await route(t, read, text);
       if (t.finished) return { messages: t.out.map((o) => o.text) };
+      return { messages: await finish(t) };
+    });
+  }
 
-      await save(db, t.c, timer(t.c));
-      return { messages: await sendBot(db, conversationId, t.out) };
+  // Saves the turn and its replies in one step, under the row lock a takeover needs too. If a person
+  // took over while the bot was working, nothing of the turn stays, and sendBot drops the reply
+  // (section 3.5, step 4); only a write the customer accepted before still moves the state (step 5).
+  function finish(t: Turn): Promise<string[]> {
+    return db.begin(async (tx) => {
+      const row = await q.lockConversation(tx, t.c.id);
+      if (row!.mode === 'human') {
+        await q.closeOpenProposal(tx, t.c.id, 'replaced');
+        await followWrites(tx, t.c.id);
+      } else if (row!.state !== 'opted_out') await save(tx, t.c, timer(t.c));
+      return sendBot(tx, t.c.id, t.out);
     });
   }
 
@@ -579,57 +600,196 @@ export function createEngine(deps: EngineDeps) {
 
   // A timer is due (section 3.4, section 5.2 rows 4, 5, 12, 13 and 26). The row is locked and every
   // check is made again, so a second app copy firing for the same timer finds nothing to do.
-  async function onTimer(conversationId: string): Promise<void> {
-    await queued(conversationId, () =>
+  // `early`: the console's "Run timer now" runs the next one before its time. Answers what was done.
+  async function onTimer(conversationId: string, early = false): Promise<q.ChatContext['next_action']> {
+    return queued(conversationId, () =>
       db.begin(async (tx) => {
         await q.lockConversation(tx, conversationId);
         const c = await q.chatContext(tx, conversationId);
-        if (!c?.next_action || !c.next_action_at) return;
-        if (c.next_action_at.getTime() > now().getTime()) return timerSet(c.id, c.next_action_at);
-        if (c.mode !== 'agent' || c.state === 'opted_out') return save(tx, c, { nextAction: null, nextActionAt: null });
+        if (!c?.next_action || !c.next_action_at) return null;
+        const nothing = async () => {
+          await save(tx, c, NO_TIMER);
+          return null;
+        };
+        if (!early && c.next_action_at.getTime() > now().getTime()) {
+          timerSet(c.id, c.next_action_at);
+          return null;
+        }
+        if (c.mode !== 'agent' || c.state === 'opted_out') return nothing();
         const t = turnFor(c);
         const at = (min: number) => new Date(now().getTime() + min * 60_000);
 
         if (c.next_action === 'settle') {
           if (c.state === 'offering_slot') move(t, 'resolved');
-          return save(tx, t.c, { nextAction: null, nextActionAt: null });
+          await save(tx, t.c, NO_TIMER);
+          return 'settle';
         }
         // Never a hand-off without the one reminder; a reply since the last message clears the timer.
         if (!['opening_sent', 'reminded', 'collecting', 'confirming'].includes(c.state) || c.customer_wrote_last) {
-          return save(tx, c, { nextAction: null, nextActionAt: null });
+          return nothing();
         }
         if (c.reminder_count === 0) {
           const text = render('reminder', t.lang, { name: firstName(c.customer_name), brand: c.brand_name, open_question: openQuestion(t) });
           const sent = await sendBot(tx, c.id, [{ key: 'reminder', text }]);
-          if (!sent.length) return save(tx, c, { nextAction: null, nextActionAt: null });
+          if (!sent.length) return nothing();
           await q.markReminded(tx, c.id);
           if (c.state === 'opening_sent') move(t, 'reminded');
-          return save(tx, t.c, { nextAction: 'handoff', nextActionAt: at(c.handoff_after_min) });
+          await save(tx, t.c, { nextAction: 'handoff', nextActionAt: at(c.handoff_after_min) });
+          return 'remind';
         }
         handoff(t, 'no_reply', false);
-        return save(tx, t.c, { nextAction: null, nextActionAt: null });
+        await save(tx, t.c, NO_TIMER);
+        return 'handoff';
       }),
     );
   }
 
   // The background writes of the last "yes" are all final (section 5.2, rows 18 to 23). The chat
   // hears the result only if it is still waiting for it; after STOP or a takeover nothing is sent.
-  async function onWritesSettled(conversationId: string): Promise<void> {
-    await queued(conversationId, async () => {
-      const c = await q.chatContext(db, conversationId);
-      if (!c || c.mode !== 'agent' || !['writing', 'write_pending'].includes(c.state)) return;
-      const proposal = await q.lastAcceptedProposal(db, conversationId);
-      if (!proposal) return;
-      const rows = await q.proposalWrites(db, proposal.id);
-      if (!rows.length || rows.some((r) => ['queued', 'sending', 'unknown'].includes(r.status))) return;
-      const t = turnFor(c);
-      const results: RunResult[] = rows.map((r) => ({
-        id: r.id, kind: r.kind, status: r.status, optedOut: false, ...(r.last_error ? { code: r.last_error } : {}),
-      }));
-      await afterWrites(t, proposal.actions.filter((a) => rows.some((r) => r.kind === a.kind)), results);
-      await save(db, t.c, timer(t.c));
-      await sendBot(db, conversationId, t.out);
+  function onWritesSettled(conversationId: string): Promise<void> {
+    return queued(conversationId, () => tellResult(conversationId));
+  }
+
+  async function tellResult(conversationId: string): Promise<void> {
+    const c = await q.chatContext(db, conversationId);
+    if (!c || !['writing', 'write_pending'].includes(c.state)) return;
+    if (c.mode === 'human') {
+      return db.begin(async (tx) => {
+        await q.lockConversation(tx, conversationId);
+        await followWrites(tx, conversationId);
+      });
+    }
+    const proposal = await q.lastAcceptedProposal(db, conversationId);
+    if (!proposal) return;
+    const rows = await q.proposalWrites(db, proposal.id);
+    if (!rows.length || rows.some((r) => OPEN.has(r.status))) return;
+    const t = turnFor(c);
+    const results: RunResult[] = rows.map((r) => ({
+      id: r.id, kind: r.kind, status: r.status, optedOut: false, ...(r.last_error ? { code: r.last_error } : {}),
+    }));
+    await afterWrites(t, proposal.actions.filter((a) => rows.some((r) => r.kind === a.kind)), results);
+    await finish(t);
+  }
+
+  // ---------- a person has the chat (section 3.5) ----------
+
+  // The state follows the writes of the last "yes" or ops action, and nothing is said. Runs in the
+  // caller's transaction, with the conversation row locked.
+  async function followWrites(tx: Db, conversationId: string): Promise<void> {
+    const c = await q.chatContext(tx, conversationId);
+    if (!c || !['writing', 'write_pending'].includes(c.state)) return;
+    const proposal = await q.lastAcceptedProposal(tx, conversationId);
+    const rows = proposal ? await q.proposalWrites(tx, proposal.id) : [];
+    if (!rows.length) return;
+    const t = turnFor(c);
+    setOutcome(t, rows.filter((r) => r.status === 'confirmed').map((r) => r.kind));
+    if (await q.shipmentOptedOut(tx, c.shipment_id)) move(t, 'opted_out');
+    else if (rows.some((r) => OPEN.has(r.status))) move(t, 'write_pending');
+    else if (rows.every((r) => r.status === 'confirmed')) move(t, 'resolved');
+    else {
+      move(t, 'needs_human');
+      t.c.handoff_reason = 'write_failed';
+    }
+    await save(tx, t.c, NO_TIMER);
+  }
+
+  const opsEvent = (c: q.LockedChat, user: OpsUser, type: string, data: Record<string, unknown>) =>
+    ({ tenantId: c.tenant_id, shipmentId: c.shipment_id, conversationId: c.id, type, actor: 'human' as const, opsUserId: user.id, data });
+
+  // Does not wait in the chat's queue: a bot turn that is running now finds the new mode in finish().
+  // The first click wins. The same person may click again.
+  async function takeOver(conversationId: string, user: OpsUser): Promise<void> {
+    await db.begin(async (tx) => {
+      const c = await q.lockedChat(tx, conversationId);
+      if (!c) throw new Refusal('not_found', 'Not found.');
+      if (c.opted_out) throw optedOut();
+      if (c.close_reason === 'superseded') throw superseded();
+      if (c.mode === 'human' && c.assigned_to === user.id) return;
+      if (c.mode === 'human') throw new Refusal('already_taken', `${c.holder} has already taken this chat over.`);
+      await q.setHolder(tx, c.id, user.id);
+      await q.insertEvent(tx, opsEvent(c, user, 'human_took_over', { state: c.state }));
     });
+    timerSet(conversationId, null);
+    noteWriter(conversationId, 'team');
+  }
+
+  // Section 3.5, hand back: the state comes from facts. A write that is still open counts before an
+  // earlier confirmed one. The bot sends nothing and sets no timer; it answers the next message.
+  async function handBack(conversationId: string, user: OpsUser): Promise<{ state: State }> {
+    const state = await db.begin(async (tx) => {
+      const held = await q.lockedChat(tx, conversationId);
+      if (!held) throw new Refusal('not_found', 'Not found.');
+      if (held.mode !== 'human') throw new Refusal('wrong_state', 'The bot already has this chat.');
+      if (held.assigned_to !== user.id && user.role !== 'admin') throw new Refusal('not_allowed', `${held.holder} has this chat.`);
+
+      // A newer test-hook chat replaced this one: only free it, it stays closed (row 40).
+      if (held.close_reason === 'superseded') {
+        await q.setHolder(tx, conversationId, null);
+        return 'closed' as State;
+      }
+      const writesDone = await q.conversationWrites(tx, conversationId);
+      const confirmed = writesDone.filter((w) => w.status === 'confirmed').map((w) => w.kind);
+      const to: State = held.opted_out ? 'opted_out' : writesDone.some((w) => OPEN.has(w.status)) ? 'write_pending' : confirmed.length ? 'resolved' : 'collecting';
+      const t = turnFor((await q.chatContext(tx, conversationId))!);
+      setOutcome(t, confirmed);
+      if (held.state !== 'opted_out') assertMove(held.state as State, to, 'hand_back');
+      await q.closeOpenProposal(tx, conversationId, 'replaced');
+      await save(tx, { ...t.c, state: to, draft: {}, pending_field: null, handoff_reason: null, close_reason: null, unclear_count: 0 }, NO_TIMER);
+      await q.setHolder(tx, conversationId, null);
+      await q.insertEvent(tx, opsEvent(held, user, 'human_handed_back', { state: to }));
+      return to;
+    });
+    noteWriter(conversationId, 'bot');
+    return { state };
+  }
+
+  // Book, change the address, switch to prepaid or mark RTO. The checks and the row come first; the
+  // sending then waits in the chat's queue, so a STOP that arrives meanwhile is handled after it.
+  async function opsAction(conversationId: string, user: OpsUser, body: OpsAction, opts: { deadlineAt: number }): Promise<{ write_ids: string[]; status: string }> {
+    await db.begin((tx) => heldChat(tx, conversationId, user));
+    const c = (await q.chatContext(db, conversationId))!;
+    const action = await checkedAction(body, c, stepContext(c, 'en'));
+    const accepted = await writes.acceptFromPerson({ conversationId, user, action, text: actionText(action), replace: body.replace === true });
+    if (accepted.writes.length === 0) return { write_ids: accepted.repeat, status: 'confirmed' };
+    const ids = accepted.writes.map((w) => w.id);
+    return queued(conversationId, async () => {
+      const results = await writes.runWrites(ids, { deadlineAt: opts.deadlineAt, priority: 1 });
+      await tellResult(conversationId);
+      return { write_ids: ids, status: results[0]!.status };
+    });
+  }
+
+  // Row 34. The bot has the chat again, so a real request after this gets an answer (row 36).
+  async function closeByOps(conversationId: string, user: OpsUser, note: string): Promise<void> {
+    // Answered at once, without waiting in the queue behind that write.
+    if (await q.hasOpenWrite(db, conversationId)) throw inProgress();
+    await queued(conversationId, () =>
+      db.begin(async (tx) => {
+        const held = await q.lockedChat(tx, conversationId);
+        if (!held) throw new Refusal('not_found', 'Not found.');
+        if (held.opted_out) throw optedOut();
+        if (held.mode === 'human' && held.assigned_to !== user.id && user.role !== 'admin') throw new Refusal('not_allowed', `${held.holder} has this chat.`);
+        if (held.state === 'closed') throw new Refusal('wrong_state', 'This chat is already closed.');
+        if (['writing', 'write_pending'].includes(held.state) || (await q.hasOpenWrite(tx, conversationId))) throw inProgress();
+        const c = (await q.chatContext(tx, conversationId))!;
+        assertMove(c.state as State, 'closed');
+        await q.closeOpenProposal(tx, conversationId, 'replaced');
+        await save(tx, { ...c, state: 'closed', close_reason: 'ops_closed', pending_field: null }, NO_TIMER);
+        await q.setHolder(tx, conversationId, null);
+        await q.insertEvent(tx, opsEvent(held, user, 'conversation_closed', { reason: 'ops_closed', note: maskText(note, [held.customer_name]) }));
+      }),
+    );
+    noteWriter(conversationId, 'bot');
+  }
+
+  // Section 5.3, rows 12 and 13. The outcome is saved for the metrics; the chat stays in the ops
+  // queue until a person tells the customer and hands it back.
+  async function settleWrite(writeId: string, user: OpsUser, inTms: boolean, note: string): Promise<void> {
+    const w = await writes.settleByHand({ writeId, user, inTms, note });
+    if (!inTms || !w.conversation_id || w.kind === 'opt_out') return;
+    const t = turnFor((await q.chatContext(db, w.conversation_id))!);
+    setOutcome(t, (await q.conversationWrites(db, w.conversation_id)).filter((x) => x.status === 'confirmed').map((x) => x.kind));
+    await q.saveOutcome(db, w.conversation_id, t.c.outcome, t.c.resolved_at);
   }
 
   // ---------- the first message ----------
@@ -700,7 +860,7 @@ export function createEngine(deps: EngineDeps) {
       assertMove(c.state as State, 'closed', 'superseded');
       await db.begin(async (tx) => {
         await q.closeOpenProposal(tx, c.id, 'replaced');
-        await save(tx, { ...c, state: 'closed', close_reason: 'superseded', pending_field: null }, { nextAction: null, nextActionAt: null });
+        await save(tx, { ...c, state: 'closed', close_reason: 'superseded', pending_field: null }, NO_TIMER);
         await q.insertEvent(tx, {
           tenantId: c.tenant_id, shipmentId: c.shipment_id, conversationId, type: 'conversation_closed', actor: 'agent', data: { reason: 'superseded' },
         });
@@ -721,7 +881,10 @@ export function createEngine(deps: EngineDeps) {
     });
   }
 
-  return { startConversation, startForHook, handleCustomerMessage, onTimer, onWritesSettled };
+  return {
+    startConversation, startForHook, handleCustomerMessage, onTimer, onWritesSettled,
+    takeOver, handBack, opsAction, closeByOps, settleWrite,
+  };
 }
 
 export type Engine = ReturnType<typeof createEngine>;

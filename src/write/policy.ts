@@ -46,19 +46,32 @@ function latest(writes: PastWrite[], kind: WriteKind): PastWrite | undefined {
   return writes.filter((w) => w.kind === kind).at(-1);
 }
 
+// What a person may do: everything, once no earlier write is open or unclear (section 8.8).
+export const PERSON_POLICY: ChangePolicy = {
+  second_reattempt: 'auto',
+  rto_after_reattempt: 'auto',
+  reattempt_after_rto: 'auto',
+  second_address: 'auto',
+};
+
 const confirmedTime = (w: PastWrite) => (w.finished_at ?? w.created_at).getTime();
+
+// The return or the booking the TMS holds now, from the confirmed writes. A re-attempt after an RTO
+// undoes it in the TMS, and an RTO ends the booking.
+export function activeNow(past: PastWrite[]): { confirmed: PastWrite[]; rto?: PastWrite; booking?: PastWrite } {
+  const confirmed = past.filter((w) => w.status === 'confirmed' && w.kind !== 'opt_out').sort((a, b) => confirmedTime(a) - confirmedTime(b));
+  const lastRto = latest(confirmed, 'rto');
+  const lastBooking = latest(confirmed, 'reattempt');
+  const rto = lastRto && !(lastBooking && confirmedTime(lastBooking) > confirmedTime(lastRto)) ? lastRto : undefined;
+  return { confirmed, rto, booking: rto ? undefined : lastBooking };
+}
 
 export function decideAll(actions: Action[], past: PastWrite[], policy: ChangePolicy, at: Date): Decision {
   const writes = past.filter((w) => w.kind !== 'opt_out');
   if (writes.some((w) => w.status === 'sending' || w.status === 'unknown')) return { verdict: 'human', reason: 'write_in_progress' };
   if (writes.some((w) => w.status === 'needs_human')) return { verdict: 'human', reason: 'needs_human' };
 
-  const confirmed = writes.filter((w) => w.status === 'confirmed').sort((a, b) => confirmedTime(a) - confirmedTime(b));
-  const lastRto = latest(confirmed, 'rto');
-  const lastBooking = latest(confirmed, 'reattempt');
-  // A re-attempt after the RTO undoes it in the TMS.
-  const activeRto = lastRto && !(lastBooking && confirmedTime(lastBooking) > confirmedTime(lastRto)) ? lastRto : undefined;
-  const activeBooking = lastBooking && !activeRto ? lastBooking : undefined;
+  const { confirmed, rto: activeRto, booking: activeBooking } = activeNow(writes);
 
   const send: Action[] = [];
   const repeat: string[] = [];

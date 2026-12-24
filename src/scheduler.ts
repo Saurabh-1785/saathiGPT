@@ -95,7 +95,7 @@ export function createScheduler(o: { db: Db; timers?: Timers; reloadAfterMs?: nu
   async function runOne(item: Item): Promise<void> {
     const w = workers!;
     try {
-      if (item.kind === 'timer') return await w.engine.onTimer(item.id);
+      if (item.kind === 'timer') return void (await w.engine.onTimer(item.id));
       const result = await w.writes.retryDue(item.id);
       if (result?.settled && result.conversationId) await w.engine.onWritesSettled(result.conversationId);
     } catch (error) {

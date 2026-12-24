@@ -11,15 +11,19 @@
 // - In the background the scheduler retries the same row, with the same key, and claims it first,
 //   so two app copies never send it at the same time.
 import { now } from '../clock.ts';
+import { heldChat, inProgress, Refusal } from '../chat/refusal.ts';
+import { canMove, type State } from '../chat/states.ts';
 import type { Db } from '../db/client.ts';
 import * as q from '../db/queries.ts';
 import { log } from '../log.ts';
+import { maskText } from '../read/mask.ts';
+import type { OpsUser } from '../session.ts';
 import type { TmsClient, TmsTenant } from '../tms/client.ts';
 import type { Priority } from '../tms/limiter.ts';
 import { compareWithTms } from '../tms/readback.ts';
 import type { Shipment } from '../tms/schemas.ts';
 import { createLocks, type Lease } from './lock.ts';
-import { type ChangePolicy, decideAll, DEFAULT_POLICY } from './policy.ts';
+import { activeNow, type ChangePolicy, decideAll, DEFAULT_POLICY, PERSON_POLICY } from './policy.ts';
 
 export type Timing = {
   retryWaitsMs: number[];
@@ -61,12 +65,18 @@ export type AcceptResult =
   | { verdict: 'go'; writes: q.WriteRow[]; repeat: string[] }
   | { verdict: 'human'; reason: 'write_in_progress' | 'needs_human' | 'policy' }
   | { verdict: 'already_answered' }
+  // A person took the chat over first, so the bot accepts nothing (section 3.5).
+  | { verdict: 'human_mode' }
   | { verdict: 'opted_out' };
 // `settled`: every write of that "yes" is final now, so the chat can be told.
 export type DueResult = { conversationId: string | null; settled: boolean };
 
 const OPEN = new Set(['queued', 'sending', 'unknown']);
 const FINAL = new Set(['confirmed', 'rejected', 'cancelled', 'needs_human']);
+// What the TMS holds after each kind of write (docs/tms-findings.md), for one a person confirmed by hand.
+const HELD_AFTER: Record<q.WriteKind, { status?: string; payment_mode?: string }> = {
+  reattempt: { status: 'REATTEMPT_SCHEDULED' }, rto: { status: 'RTO_CONFIRMED' }, prepaid: { payment_mode: 'PREPAID_PENDING' }, address: {}, opt_out: {},
+};
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const jitter = (ms: number) => Math.round(ms * (0.7 + Math.random() * 0.6));
 
@@ -94,6 +104,7 @@ export function createWriteService(deps: {
       const conv = await q.lockConversation(tx, a.conversationId);
       // No write after STOP, from the bot or from ops (section 3.6).
       if (conv && (await q.shipmentOptedOut(tx, conv.shipment_id))) return { verdict: 'opted_out' };
+      if (conv?.mode === 'human') return { verdict: 'human_mode' };
       const proposal = await q.getProposal(tx, a.proposalId);
       if (!conv || !proposal || proposal.status !== 'open' || proposal.conversation_id !== a.conversationId) {
         return { verdict: 'already_answered' };
@@ -113,6 +124,50 @@ export function createWriteService(deps: {
       }
       const writes = await q.acceptProposal(tx, a, decision.send.map((x) => x.kind));
       return { verdict: 'go', writes, repeat: decision.repeat };
+    });
+  }
+
+  // An action of a console user who holds the chat (section 3.5): the same rows, lock and retries as a
+  // customer's "yes". While any earlier write is open or unclear it is refused, so it can never cancel or
+  // overtake a write the customer accepted. `replace` is needed to change or cancel a confirmed booking.
+  // Throws a Refusal; then nothing is saved. `repeat`: the TMS already holds exactly this.
+  async function acceptFromPerson(a: {
+    conversationId: string; user: OpsUser; action: q.Action; text: string; replace: boolean;
+  }): Promise<{ writes: q.WriteRow[]; repeat: string[] }> {
+    return db.begin(async (tx) => {
+      const conv = await heldChat(tx, a.conversationId, a.user);
+      await q.lockShipment(tx, conv.shipment_id);
+      const past = await q.shipmentWrites(tx, conv.shipment_id);
+      if (past.some((w) => w.kind !== 'opt_out' && OPEN.has(w.status)) || !canMove(conv.state as State, 'writing', 'ops_action')) throw inProgress();
+      const decision = decideAll([a.action], past, PERSON_POLICY, now());
+      if (decision.verdict === 'human') {
+        throw new Refusal('write_in_progress', 'An earlier change is still unclear. First settle it under TMS problems.');
+      }
+      if (decision.send.length === 0) return { writes: [], repeat: decision.repeat };
+      const { booking } = activeNow(past);
+      if (booking && !a.replace && (a.action.kind === 'reattempt' || a.action.kind === 'rto')) {
+        throw new Refusal('wrong_state', `Delivery is booked for ${booking.body.date}, ${booking.body.slot}. Send "replace": true to replace it.`);
+      }
+      await q.closeOpenProposal(tx, a.conversationId, 'replaced');
+      const proposalId = await q.insertProposal(tx, { conversationId: a.conversationId, actions: [a.action], confirmText: a.text, origin: 'human' });
+      return { writes: await q.acceptProposal(tx, { conversationId: a.conversationId, proposalId, opsUserId: a.user.id }), repeat: [] };
+    });
+  }
+
+  // Section 5.3, rows 12 and 13: a person looked in the TMS. Nothing is sent.
+  async function settleByHand(a: { writeId: string; user: OpsUser; inTms: boolean; note: string }): Promise<q.OutboxRow> {
+    return db.begin(async (tx) => {
+      const w = await q.getWrite(tx, a.writeId);
+      if (!w) throw new Refusal('not_found', 'Not found.');
+      await q.lockShipment(tx, w.shipment_id);
+      if (!(await q.settleWrite(tx, w.id, a.inTms))) throw new Refusal('wrong_state', 'Only a change that needs checking can be settled.');
+      if (a.inTms) await q.updateShipmentFromTms(tx, w.shipment_id, w.kind, w.body, HELD_AFTER[w.kind]);
+      await q.insertEvent(tx, {
+        tenantId: w.tenant_id, shipmentId: w.shipment_id, conversationId: w.conversation_id, writeId: w.id,
+        type: a.inTms ? 'tms_write_confirmed' : 'tms_write_rejected', actor: 'human', opsUserId: a.user.id,
+        data: { write_id: w.id, kind: w.kind, note: maskText(a.note, [w.customer_name]), ...(a.inTms ? { confirmed_by: 'human' } : {}) },
+      });
+      return w;
     });
   }
 
@@ -410,7 +465,7 @@ export function createWriteService(deps: {
     return current(id, optedOut);
   }
 
-  return { acceptYes, runWrites, runWrite, retryDue };
+  return { acceptYes, acceptFromPerson, settleByHand, runWrites, runWrite, retryDue };
 }
 
 export type WriteService = ReturnType<typeof createWriteService>;

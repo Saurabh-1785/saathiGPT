@@ -62,3 +62,20 @@ The TMS bodies keep the TMS city in English.
 
 **24 December. Sandbox check 12.** The webhook body is `{event, data}` with the whole NDR, AWB at `data.awb`, unsigned, sent once about a second after the NDR; there is no route to remove a webhook.
 `GET /api/webhooks/tms/{secret}/recent` shows the field names of the last 20 calls, never values, because the host's logs are not open to us; the lookup did not change.
+
+**24 December. Ops writes from any state.** Section 5.2, row 32, starts an ops write only from `needs_human`, but a person can take over in any state, so `writing` is allowed from every state a person can hold.
+After an ops write the state follows the write (`resolved`, `write_pending`, or `needs_human` when it fails) and the bot says nothing.
+
+**24 December. Ops can never cancel a customer's write.** While any write of the shipment is open or unclear, an ops action gets 409 `write_in_progress`, also where section 5.6 would cancel a queued write.
+A re-attempt or RTO over a confirmed booking without `"replace": true` is 409 `wrong_state`; the change policy does not limit a person.
+
+**24 December. Hand-back.** The state is `write_pending` for an open write, then `resolved` for a confirmed one, else `collecting` with an empty draft; no message and no timer, so no reminder either.
+If a write is still open at the hand-back, the customer hears its result later (section 5.2, row 23).
+
+**24 December. Who may act in a chat.** Only the person who took it over can write in it or act; another user gets 403 with the name, and an admin may hand back or close it.
+Closing gives the chat back to the bot, so a later real request is answered (row 36).
+
+**24 December. Takeover on the chat page.** `GET /api/chat/{token}/messages` also answers `writer`, from memory (`src/live.ts`), so the header changes within 3 seconds with no new message and no query.
+
+**24 December. Full phone numbers.** Every new NDR saves the phone encrypted; older shipments read it from the TMS at the first "Show phone". `ops_users.phone_access` (migration 0004) is off for the judges' account.
+`GET .../phone` also needs the `X-Requested-With` header, because it writes a `phone_viewed` event.

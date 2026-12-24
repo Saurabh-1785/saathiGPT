@@ -11,12 +11,13 @@
 // - A saved NDR with no chat is not lost: the first job after a start and the 6-hour full read
 //   contact every open one that passes the gates, within MAX_AUTO_OPEN for first-import NDRs.
 import type { Engine } from '../chat/engine.ts';
+import { optedOut, Refusal } from '../chat/refusal.ts';
 import { now } from '../clock.ts';
 import type { Db } from '../db/client.ts';
 import * as q from '../db/queries.ts';
 import { log } from '../log.ts';
 import type { Timers } from '../scheduler.ts';
-import type { TmsClient, TmsTenant } from '../tms/client.ts';
+import type { CallOptions, TmsClient, TmsTenant } from '../tms/client.ts';
 import type { Ndr } from '../tms/schemas.ts';
 import { type Ingested, mayContact } from './ingest.ts';
 import { awbFromHint } from './webhook.ts';
@@ -163,9 +164,9 @@ export function createSync(d: SyncDeps) {
   }
 
   // Is this saved NDR still open in the TMS? From the list just read, or else one read per NDR.
-  async function stillOpen(n: { tms_ndr_id: string; awb: string }, openNow?: Set<string>): Promise<boolean> {
+  async function stillOpen(n: { tms_ndr_id: string; awb: string }, openNow?: Set<string>, how: CallOptions = POLL): Promise<boolean> {
     if (openNow) return openNow.has(n.tms_ndr_id);
-    const ndr = await d.tms.findNdr(me().tenant, n.awb, POLL);
+    const ndr = await d.tms.findNdr(me().tenant, n.awb, how);
     return ndr !== null && ndr.ndr_id === n.tms_ndr_id && ndr.status !== 'closed';
   }
 
@@ -275,6 +276,24 @@ export function createSync(d: SyncDeps) {
         if (live) return live;
         const started = await d.engine.startConversation({ tenantId, shipmentId: ids.shipmentId, ndrId: ids.ndrId, source: 'demo' });
         return started.conversationId;
+      });
+    },
+
+    // "Start chat" in the console (section 9.7): the customer is contacted now, whatever the brand and
+    // the open-chat limit say, but never after STOP, twice for one NDR, or for an NDR the TMS closed.
+    async startByHand(shipmentId: string, deadlineAt: number): Promise<string> {
+      const wanted = await q.newestNdr(d.db, shipmentId);
+      if (!wanted) throw new Refusal('not_found', 'Not found.');
+      return oneAtATime(wanted.tms_ndr_id, async () => {
+        const { tenantId } = me();
+        const n = (await q.newestNdr(d.db, shipmentId))!;
+        if (await q.shipmentOptedOut(d.db, shipmentId)) throw optedOut();
+        if (n.has_chat || n.tenant_id !== tenantId) throw new Refusal('wrong_state', 'This shipment already has a chat.');
+        if (!(await stillOpen(n, undefined, { ...FETCH, deadlineAt }))) {
+          await q.markNdrClosed(d.db, n.id);
+          throw new Refusal('wrong_state', 'The TMS has closed this NDR.');
+        }
+        return (await d.engine.startConversation({ tenantId, shipmentId, ndrId: n.id, source: 'live' })).conversationId;
       });
     },
 

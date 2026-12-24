@@ -44,7 +44,7 @@ describe('migrations', () => {
   it('run once, and a second run applies nothing', async () => {
     expect(await migrate(db, 'migrations')).toEqual([]);
     const rows = await db`select name from schema_migrations`;
-    expect(rows.map((r) => r.name)).toEqual(['0001_init.sql', '0002_background_tries.sql', '0003_ndr_first_import.sql']);
+    expect(rows.map((r) => r.name)).toEqual(['0001_init.sql', '0002_background_tries.sql', '0003_ndr_first_import.sql', '0004_ops_phone_access.sql']);
   });
 });
 

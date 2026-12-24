@@ -2,6 +2,7 @@
 // listen, and only then run migrations once the database answers. /health never waits for it.
 // After that, in the background: old unclear writes are read back, then overdue timers run, and
 // the sync waits POLL_START_DELAY_S before its first import or poll.
+import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { flushCompileCache } from 'node:module';
@@ -17,14 +18,17 @@ import { migrate } from './db/migrate.ts';
 import * as q from './db/queries.ts';
 import { llmFromConfig } from './llm/client.ts';
 import { log } from './log.ts';
+import { authRoutes } from './routes/auth.ts';
 import { chatRoutes } from './routes/chat.ts';
 import { demoRoutes } from './routes/demo.ts';
 import { errorHandling } from './routes/errors.ts';
 import { evalRoutes } from './routes/eval.ts';
 import { healthRoutes } from './routes/health.ts';
+import { opsRoutes } from './routes/ops.ts';
 import { staticRoutes } from './routes/static.ts';
 import { webhookRoutes } from './routes/webhook.ts';
 import { createScheduler } from './scheduler.ts';
+import { createSessions } from './session.ts';
 import { ingestNdr } from './sync/ingest.ts';
 import { createSync } from './sync/poll.ts';
 import { createTmsClient } from './tms/client.ts';
@@ -38,9 +42,11 @@ const BODY_LIMIT = 4096;
 export function createServices(o: { config: Config; db: Db; tmsFetch?: typeof fetch; instanceId?: string }) {
   const { config, db } = o;
   const tms = createTmsClient({ baseUrl: config.TMS_BASE_URL, timeoutMs: config.TMS_TIMEOUT_MS, ...(o.tmsFetch ? { fetch: o.tmsFetch } : {}) });
+  const cipher = createCipher(config.ENCRYPTION_KEY);
+  const sessions = createSessions(config.SESSION_SECRET);
   const tenants = createTenants({
     db,
-    cipher: createCipher(config.ENCRYPTION_KEY),
+    cipher,
     limits: { max: config.TMS_WINDOW_MAX, windowMs: config.TMS_WINDOW_MS, pollShare: config.TMS_POLL_SHARE },
   });
   const instanceId = o.instanceId ?? `${hostname()}:${randomUUID().slice(0, 8)}`;
@@ -57,7 +63,7 @@ export function createServices(o: { config: Config; db: Db; tmsFetch?: typeof fe
   scheduler.connect({ engine, writes });
   const hashPhone = createPhoneHasher(config.PHONE_HASH_KEY, config.SHARED_TEST_PHONES);
   const ingest = (tenantId: string, ndr: Parameters<typeof ingestNdr>[3], source: Parameters<typeof ingestNdr>[4], firstImport?: boolean) =>
-    ingestNdr(db, { hashPhone, pilotBrands: config.PILOT_BRANDS }, tenantId, ndr, source, firstImport);
+    ingestNdr(db, { hashPhone, encrypt: cipher.encrypt, pilotBrands: config.PILOT_BRANDS }, tenantId, ndr, source, firstImport);
   const sync = createSync({
     db, tms, ingest, engine,
     maxAutoOpen: config.MAX_AUTO_OPEN,
@@ -133,6 +139,11 @@ export function createServices(o: { config: Config; db: Db; tmsFetch?: typeof fe
     engine,
     llm,
     sync,
+    auth: { db, sessions, ready },
+    ops: {
+      db, engine, sync, tms, tenantFor: tenants.tenantFor, cipher, sessions, ready, syncReady,
+      demoTools: config.DEMO_TOOLS_ENABLED, deadlineMs: config.CHAT_DEADLINE_MS,
+    },
     chat: { db, engine, deadlineMs: config.CHAT_DEADLINE_MS, ready },
     demo: { enabled: config.DEMO_PAGE_ENABLED, db, tms, ownTenant, sync, deadlineMs: config.CHAT_DEADLINE_MS, ready: syncReady },
     webhook: {
@@ -164,9 +175,12 @@ export function buildServer(services?: Services) {
   errorHandling(app);
   healthRoutes(app);
   if (!services) return app;
+  app.register(cookie);
   app.register(async (scope) => evalRoutes(scope, services.hooks));
   app.register(async (scope) => chatRoutes(scope, services.chat));
   app.register(async (scope) => demoRoutes(scope, services.demo));
+  app.register(async (scope) => authRoutes(scope, services.auth));
+  app.register(async (scope) => opsRoutes(scope, services.ops));
   webhookRoutes(app, services.webhook);
   staticRoutes(app, { root: services.webRoot, demoEnabled: services.demo.enabled });
   return app;

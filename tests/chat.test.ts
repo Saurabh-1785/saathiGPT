@@ -7,6 +7,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { render } from '../src/chat/templates.ts';
 import type { Db } from '../src/db/client.ts';
+import * as q from '../src/db/queries.ts';
 import { chatRoutes } from '../src/routes/chat.ts';
 import { errorHandling } from '../src/routes/errors.ts';
 import { staticRoutes } from '../src/routes/static.ts';
@@ -142,7 +143,7 @@ describe('POST /api/chat/{token}/messages', () => {
     const notedSeq = yes.messages[0].seq as number;
 
     const nothing = (await since(c.token, notedSeq)).json();
-    expect(nothing).toEqual({ messages: [], last_seq: notedSeq });
+    expect(nothing).toEqual({ messages: [], last_seq: notedSeq, writer: 'bot' });
 
     w.fake.clearFaults();
     await w.drain();
@@ -158,13 +159,25 @@ describe('POST /api/chat/{token}/messages', () => {
     const first = (await since(c.token, 0)).json();
     expect(first.last_seq).toBe(1);
     const before = queries;
-    for (let i = 0; i < 5; i++) expect((await since(c.token, 1)).json()).toEqual({ messages: [], last_seq: 1 });
+    for (let i = 0; i < 5; i++) expect((await since(c.token, 1)).json()).toEqual({ messages: [], last_seq: 1, writer: 'bot' });
     expect(queries).toBe(before);
 
     // A message saved anywhere in this app is seen on the next check.
     await w.engine.handleCustomerMessage(c.conversationId, 'tomorrow morning', { deadlineAt: Date.now() + 5000 });
     const next = (await since(c.token, 1)).json();
     expect(next.messages.map((m: { from: string }) => m.from)).toEqual(['me', 'bot']);
+  });
+
+  it('after a takeover the next check says "team", with no new message and no database query; after the hand-back "bot"', async () => {
+    const c = await openChat();
+    expect((await since(c.token, 1)).json()).toMatchObject({ messages: [], writer: 'bot' });
+    const id = await q.saveOpsUser(w.db, { email: 'a@x.test', name: 'Asha', passwordHash: 'x', role: 'agent', phoneAccess: true });
+    const before = queries;
+    await w.engine.takeOver(c.conversationId, { id, role: 'agent' });
+    expect((await since(c.token, 1)).json()).toEqual({ messages: [], last_seq: 1, writer: 'team' });
+    await w.engine.handBack(c.conversationId, { id, role: 'agent' });
+    expect((await since(c.token, 1)).json()).toEqual({ messages: [], last_seq: 1, writer: 'bot' });
+    expect(queries).toBe(before);
   });
 
   it('after STOP: one confirmation, can_write is false, and the next message is 409 opted_out', async () => {

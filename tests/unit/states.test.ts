@@ -55,6 +55,15 @@ describe('5.2 transitions', () => {
     for (const s of STATES) if (s !== 'opted_out') expect(canMove('opted_out', s)).toBe(false);
   });
 
+  it('row 32: an ops user submits an action in any state they can hold', () => {
+    for (const s of STATES) expect(canMove(s, 'writing', 'ops_action')).toBe(!['opted_out', 'writing', 'write_pending'].includes(s));
+  });
+
+  it('row 33: hand-back goes to collecting, write_pending or resolved from any state but opted_out', () => {
+    for (const s of STATES) for (const to of ['collecting', 'write_pending', 'resolved'] as const) expect(canMove(s, to, 'hand_back')).toBe(s !== 'opted_out');
+    expect(canMove('collecting', 'writing', 'hand_back')).toBe(false);
+  });
+
   it.each([
     ['opening_sent', 'writing'],
     ['collecting', 'writing'],

@@ -3,7 +3,12 @@
 import type { Db } from '../db/client.ts';
 import * as q from '../db/queries.ts';
 import { noteSeq } from '../live.ts';
+import { detectAddress } from '../read/address.ts';
 import { maskText } from '../read/mask.ts';
+import { blockedOpsText } from '../rules/outgoing.ts';
+import type { OpsUser } from '../session.ts';
+import { heldChat, Refusal } from './refusal.ts';
+import { LANGS, render } from './templates.ts';
 
 export type Outgoing = { key: string; text: string; hasAddress?: boolean };
 
@@ -51,4 +56,28 @@ export async function sendBot(
   // The chat page's next check sees the new seq (src/live.ts).
   if (lastSaved) noteSeq(conversationId, lastSaved);
   return sent;
+}
+
+// The approved answer to a money request holds the words it refuses, so it passes the check as it is.
+const APPROVED = new Set(LANGS.map((lang) => render('reply.money', lang)));
+
+// Text typed by a console user who has taken the chat over (section 3.5). Opt-out and mode are
+// checked first, in the same transaction that saves it.
+export async function sendFromTeam(db: Db, conversationId: string, user: OpsUser, text: string): Promise<{ seq: number }> {
+  const { seq } = await db.begin(async (tx) => {
+    const c = await heldChat(tx, conversationId, user);
+    const blocked = APPROVED.has(text) ? null : blockedOpsText(text);
+    if (blocked === 'money') throw new Refusal('blocked_text', 'Do not promise a refund, a discount or free delivery. Use the approved reply instead.');
+    if (blocked) throw new Refusal('blocked_text', 'Never ask a customer for an OTP, PIN, CVV or card number.');
+    const saved = await q.insertMessage(tx, {
+      conversationId, sender: 'human', body: text, bodyMasked: maskText(text, [c.customer_name]), hasAddress: detectAddress(text), opsUserId: user.id,
+    });
+    await q.insertEvent(tx, {
+      tenantId: c.tenant_id, shipmentId: c.shipment_id, conversationId, type: 'message_sent', actor: 'human', opsUserId: user.id,
+      data: { seq: saved.seq },
+    });
+    return saved;
+  });
+  noteSeq(conversationId, seq);
+  return { seq };
 }

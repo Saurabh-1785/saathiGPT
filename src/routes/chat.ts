@@ -8,7 +8,7 @@ import type { Engine } from '../chat/engine.ts';
 import { now } from '../clock.ts';
 import type { Db } from '../db/client.ts';
 import * as q from '../db/queries.ts';
-import { lastSeq, noteSeq } from '../live.ts';
+import { lastSeq, lastWriter, noteSeq, noteWriter, type Writer } from '../live.ts';
 import { checkStop } from '../read/stop.ts';
 import { ApiError } from './errors.ts';
 
@@ -45,6 +45,8 @@ function view(m: q.ChatMessage) {
   };
 }
 
+const writerOf = (mode: 'agent' | 'human'): Writer => (mode === 'human' ? 'team' : 'bot');
+
 const notFound = () => new ApiError(404, 'not_found', 'Not found.');
 
 function bounded<K, V>(map: Map<K, V>, key: K, value: V): void {
@@ -69,6 +71,16 @@ export async function chatRoutes(app: FastifyInstance, d: ChatDeps): Promise<voi
     if (!c) throw notFound();
     bounded(ids, token, c.id);
     return c.id;
+  }
+
+  // Reads the chat and remembers who writes in it, unless a takeover or hand-back was noted meanwhile.
+  async function readChat(token: string) {
+    const known = ids.get(token);
+    const before = known && lastWriter(known);
+    const c = await q.chatByToken(d.db, token);
+    if (!c) throw notFound();
+    if (lastWriter(c.id) === before) noteWriter(c.id, writerOf(c.mode));
+    return c;
   }
 
   function tooMany(token: string): boolean {
@@ -100,8 +112,7 @@ export async function chatRoutes(app: FastifyInstance, d: ChatDeps): Promise<voi
     const { token } = req.params as { token: string };
     if (!TOKEN.test(token)) throw notFound();
     await d.ready();
-    const c = await q.chatByToken(d.db, token);
-    if (!c) throw notFound();
+    const c = await readChat(token);
     bounded(ids, token, c.id);
     const messages = await q.chatMessages(d.db, c.id, 0);
     if (messages.length) noteSeq(c.id, messages.at(-1)!.seq);
@@ -111,7 +122,7 @@ export async function chatRoutes(app: FastifyInstance, d: ChatDeps): Promise<voi
       language: c.reply_language,
       can_write: !c.opted_out,
       // The header says "Automated assistant", or "Dellivery team" after a takeover.
-      writer: c.mode === 'human' ? 'team' : 'bot',
+      writer: writerOf(c.mode),
       messages: messages.map(view),
     };
   });
@@ -123,12 +134,14 @@ export async function chatRoutes(app: FastifyInstance, d: ChatDeps): Promise<voi
     const id = await conversationFor(token);
     const seen = after.data.after;
     const known = lastSeq(id);
-    if (known !== undefined && seen >= known) return { messages: [], last_seq: seen };
+    // The page changes its header by this, so a takeover shows with no new message.
+    const writer = lastWriter(id) ?? writerOf((await readChat(token)).mode);
+    if (known !== undefined && seen >= known) return { messages: [], last_seq: seen, writer };
 
     const rows = await q.chatMessages(d.db, id, seen);
     if (rows.length) noteSeq(id, rows.at(-1)!.seq);
     else if (known === undefined) noteSeq(id, await q.lastSeqOf(d.db, id));
-    return { messages: rows.map(view), last_seq: rows.length ? rows.at(-1)!.seq : seen };
+    return { messages: rows.map(view), last_seq: rows.length ? rows.at(-1)!.seq : seen, writer };
   });
 
   app.post('/api/chat/:token/messages', async (req) => {

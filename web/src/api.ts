@@ -35,7 +35,7 @@ async function call<T>(method: 'GET' | 'POST', url: string, body?: unknown, time
 
 export const chatApi = (token: string) => ({
   load: () => call<Chat>('GET', `/api/chat/${token}`),
-  since: (after: number) => call<{ messages: ChatMessage[]; last_seq: number }>('GET', `/api/chat/${token}/messages?after=${after}`, undefined, 10_000),
+  since: (after: number) => call<{ messages: ChatMessage[]; last_seq: number; writer: Chat['writer'] }>('GET', `/api/chat/${token}/messages?after=${after}`, undefined, 10_000),
   send: (text: string, clientMsgId: string) =>
     call<{ accepted_seq: number; messages: ChatMessage[] }>('POST', `/api/chat/${token}/messages`, { text, client_msg_id: clientMsgId }),
 });

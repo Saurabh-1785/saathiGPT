@@ -79,9 +79,11 @@ export function ChatPage({ token }: { token: string }) {
       busy = true;
       try {
         const r = await api.since(lastSeq.current);
+        // A takeover changes the header at once, also with no new message.
+        setInfo((c) => (c && c.writer !== r.writer ? { ...c, writer: r.writer } : c));
         if (r.messages.length) {
           merge(r.messages);
-          // A takeover or a STOP may have changed the header or the box.
+          // A STOP may have changed the box.
           void load();
         }
       } catch {

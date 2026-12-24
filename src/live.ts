@@ -7,6 +7,10 @@
 
 const MAX_CHATS = 20_000;
 const lastSeqs = new Map<string, number>();
+// Who writes in the chat now, for the page's header. The engine notes it at every takeover, hand-back
+// and close, so the page shows the change at its next check, also with no new message.
+export type Writer = 'bot' | 'team';
+const writers = new Map<string, Writer>();
 
 export function noteSeq(conversationId: string, seq: number): void {
   const known = lastSeqs.get(conversationId);
@@ -19,4 +23,14 @@ export function noteSeq(conversationId: string, seq: number): void {
 // Undefined when this app has not seen the chat since it started.
 export function lastSeq(conversationId: string): number | undefined {
   return lastSeqs.get(conversationId);
+}
+
+export function noteWriter(conversationId: string, writer: Writer): void {
+  writers.delete(conversationId);
+  writers.set(conversationId, writer);
+  if (writers.size > MAX_CHATS) writers.delete(writers.keys().next().value!);
+}
+
+export function lastWriter(conversationId: string): Writer | undefined {
+  return writers.get(conversationId);
 }

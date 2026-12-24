@@ -1,6 +1,7 @@
 // Saves one NDR once (section 3.1, step 3). Webhook, polling, the demo page and the test hook all
 // come here; `unique (tenant_id, ndr_id)` means a second delivery of the same NDR changes nothing.
 // Then the four start gates of step 4 decide whether the customer gets a first message.
+import { normalPhone } from '../crypto.ts';
 import type { Db } from '../db/client.ts';
 import * as q from '../db/queries.ts';
 import type { Ndr } from '../tms/schemas.ts';
@@ -14,6 +15,8 @@ export function brandKey(name: string): string {
   return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'unknown';
 }
 
+export const phoneToShow = (phone: string): string => normalPhone(phone) ?? phone;
+
 // '91******21': the only form of the phone the console shows.
 export function maskPhone(phone: string): string {
   const d = phone.replace(/\D/g, '');
@@ -22,7 +25,7 @@ export function maskPhone(phone: string): string {
 
 export async function ingestNdr(
   db: Db,
-  deps: { hashPhone: (phone: string, awb: string) => string | null; pilotBrands: string[] },
+  deps: { hashPhone: (phone: string, awb: string) => string | null; encrypt: (text: string) => string; pilotBrands: string[] },
   tenantId: string,
   ndr: Ndr,
   source: 'poll' | 'webhook' | 'eval' | 'demo',
@@ -40,6 +43,8 @@ export async function ingestNdr(
       awb: ndr.awb,
       brandKey: key,
       customerName: ndr.customer.name,
+      // Only "Show phone" in the console ever decrypts it (section 11.1).
+      phoneEnc: deps.encrypt(phoneToShow(ndr.customer.phone)),
       phoneHash: deps.hashPhone(ndr.customer.phone, ndr.awb),
       phoneMasked: maskPhone(ndr.customer.phone),
       preferredLanguage: ndr.customer.preferred_language && LANGUAGES.has(ndr.customer.preferred_language) ? ndr.customer.preferred_language : null,

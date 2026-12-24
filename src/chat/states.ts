@@ -29,6 +29,9 @@ export function canMove(from: From, to: State, reason?: string): boolean {
   if (from === 'opted_out') return false;
   if (to === 'opted_out') return from !== 'none' || MOVES.none.includes(to); // row 39
   if (from === 'none') return MOVES.none.includes(to);
+  // Rows 32 and 33. A person can take over a chat in any state, so both start from any state.
+  if (reason === 'ops_action') return to === 'writing' && !NOT_FROM_WRITING.includes(from);
+  if (reason === 'hand_back') return to === 'collecting' || to === 'write_pending' || to === 'resolved';
   if (to === 'closed' && reason === 'superseded') return true; // row 40
   if (to === 'closed' && !NOT_FROM_WRITING.includes(from)) return true; // row 35
   if (to === 'needs_human') return true; // rows 22, 24, 38

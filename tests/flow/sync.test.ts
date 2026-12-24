@@ -69,7 +69,7 @@ async function makeSync(o: { maxAutoOpen?: number; ingest?: (real: Ingest) => In
   const tms = createTmsClient({ baseUrl: w.fake.baseUrl, timeoutMs: 300, fetch: w.fake.fetch });
   const tenant: TmsTenant = { apiKey: KEY, limiter: new Limiter({ max: 10_000, windowMs: 61_000, pollShare: 10_000 }) };
   const real: Ingest = (tenantId, ndr, source, firstImport) =>
-    ingestNdr(db, { hashPhone, pilotBrands: ['boAt', 'Wakefit'] }, tenantId, ndr, source, firstImport);
+    ingestNdr(db, { hashPhone, encrypt: (text) => `enc:${text}`, pilotBrands: ['boAt', 'Wakefit'] }, tenantId, ndr, source, firstImport);
   const sync = createSync({
     db, tms, ingest: o.ingest ? o.ingest(real) : real, engine: o.engine ?? w.engine,
     maxAutoOpen: o.maxAutoOpen ?? 60, intervalMs: 10 * MIN, startDelayMs: 90_000,

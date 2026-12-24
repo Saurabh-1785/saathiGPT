@@ -152,14 +152,19 @@ export async function insertProposal(
 // `kinds` limits which actions become writes (the rest repeat an earlier result); default all.
 export async function acceptProposal(
   db: Db,
-  a: { conversationId: string; proposalId: string; messageId: string },
+  // From the customer: the message with the "yes". From the console: the user, and no message.
+  a: { conversationId: string; proposalId: string } & ({ messageId: string } | { opsUserId: string }),
   kinds?: string[],
 ): Promise<WriteRow[]> {
+  const messageId = 'messageId' in a ? a.messageId : null;
+  const by = 'opsUserId' in a
+    ? { type: 'proposal_made', actor: 'human' as const, opsUserId: a.opsUserId }
+    : { type: 'customer_confirmed', actor: 'customer' as const };
   return db.begin(async (tx) => {
     const [conv] = await tx<{ tenant_id: string; shipment_id: string }>`
       select tenant_id, shipment_id from conversations where id = ${a.conversationId} for update`;
     const [proposal] = await tx<{ actions: Action[] }>`
-      update proposals set status = 'accepted', decided_at = now(), accepted_message_id = ${a.messageId}
+      update proposals set status = 'accepted', decided_at = now(), accepted_message_id = ${messageId}
       where id = ${a.proposalId} and conversation_id = ${a.conversationId} and status = 'open'
       returning actions`;
     if (!conv || !proposal) return [];
@@ -177,7 +182,7 @@ export async function acceptProposal(
     if (writes.length) await tx`update conversations set state = 'writing', updated_at = now() where id = ${a.conversationId}`;
     await insertEvent(tx, {
       tenantId: conv.tenant_id, shipmentId: conv.shipment_id, conversationId: a.conversationId,
-      type: 'customer_confirmed', actor: 'customer', data: { proposal_id: a.proposalId },
+      ...by, data: { proposal_id: a.proposalId, kinds: proposal.actions.map((x) => x.kind) },
     });
     return writes;
   });
@@ -214,6 +219,7 @@ export type OutboxRow = WriteRow & {
   conversation_id: string | null;
   proposal_id: string | null;
   awb: string;
+  customer_name: string;
   first_sent_at: Date | null;
   last_error: string | null;
   next_attempt_at: Date | null;
@@ -223,7 +229,7 @@ export type OutboxRow = WriteRow & {
 export async function getWrite(db: Db, writeId: string): Promise<OutboxRow | undefined> {
   const [row] = await db<OutboxRow>`
     select w.id, w.tenant_id, w.shipment_id, w.conversation_id, w.proposal_id, w.kind, w.step, w.body, w.status,
-      w.attempts, w.first_sent_at, w.last_error, w.next_attempt_at, w.background_tries::int as background_tries, s.awb
+      w.attempts, w.first_sent_at, w.last_error, w.next_attempt_at, w.background_tries::int as background_tries, s.awb, s.customer_name
     from tms_writes w join shipments s on s.id = w.shipment_id
     where w.id = ${writeId}`;
   return row;
@@ -286,9 +292,10 @@ export async function updateShipmentFromTms(
   shipmentId: string,
   kind: WriteKind,
   body: Record<string, unknown>,
-  tms: { status: string; payment_mode: string },
+  tms: { status?: string; payment_mode?: string },
 ): Promise<void> {
-  await db`update shipments set tms_status = ${tms.status}, payment_mode = ${tms.payment_mode}, updated_at = now() where id = ${shipmentId}`;
+  await db`update shipments set tms_status = coalesce(${tms.status ?? null}::text, tms_status),
+    payment_mode = coalesce(${tms.payment_mode ?? null}::text, payment_mode), updated_at = now() where id = ${shipmentId}`;
   if (kind === 'reattempt') {
     await db`update shipments set booked_date = ${String(body.date)}::date, booked_slot = ${String(body.slot)} where id = ${shipmentId}`;
   }
@@ -390,9 +397,58 @@ export async function markReminded(db: Db, conversationId: string): Promise<void
 // ---------- conversations, proposals, settings, opt-outs ----------
 
 export async function lockConversation(db: Db, conversationId: string) {
-  const [row] = await db<{ tenant_id: string; shipment_id: string }>`
-    select tenant_id, shipment_id from conversations where id = ${conversationId} for update`;
+  const [row] = await db<{ tenant_id: string; shipment_id: string; state: string; mode: 'agent' | 'human' }>`
+    select tenant_id, shipment_id, state, mode from conversations where id = ${conversationId} for update`;
   return row;
+}
+
+export type LockedChat = {
+  id: string; tenant_id: string; shipment_id: string; state: string; mode: 'agent' | 'human'; close_reason: string | null;
+  assigned_to: string | null; holder: string | null; customer_name: string; opted_out: boolean;
+};
+
+// The chat with who holds it and whether the customer opted out. The row is locked first and read
+// again after, so a second click that waited for the lock sees what the first one saved.
+export async function lockedChat(tx: Db, conversationId: string): Promise<LockedChat | undefined> {
+  const locked = await lockConversation(tx, conversationId);
+  if (!locked) return undefined;
+  const [row] = await tx<Omit<LockedChat, 'opted_out'>>`
+    select c.id, c.tenant_id, c.shipment_id, c.state, c.mode, c.close_reason, c.assigned_to, u.name as holder, s.customer_name
+    from conversations c join shipments s on s.id = c.shipment_id left join ops_users u on u.id = c.assigned_to
+    where c.id = ${conversationId}`;
+  return { ...row!, opted_out: row!.state === 'opted_out' || (await shipmentOptedOut(tx, locked.shipment_id)) };
+}
+
+// A person takes the chat over, or gives it back to the bot (null). No timer runs either way.
+export async function setHolder(tx: Db, conversationId: string, userId: string | null): Promise<void> {
+  await tx`update conversations set mode = ${userId ? 'human' : 'agent'}, assigned_to = ${userId}, next_action = null,
+    next_action_at = null, updated_at = now() where id = ${conversationId}`;
+}
+
+// The TMS writes of one chat in the order they finished, without opt-outs: the facts a hand-back uses.
+export async function conversationWrites(db: Db, conversationId: string): Promise<{ kind: Action['kind']; status: string }[]> {
+  return db<{ kind: Action['kind']; status: string }>`
+    select kind, status from tms_writes where conversation_id = ${conversationId} and kind <> 'opt_out'
+    order by finished_at nulls last, created_at, step`;
+}
+
+export async function hasOpenWrite(db: Db, conversationId: string): Promise<boolean> {
+  const rows = await db`
+    select 1 from tms_writes w join conversations c on c.shipment_id = w.shipment_id
+    where c.id = ${conversationId} and w.kind <> 'opt_out' and w.status in ('queued','sending','unknown') limit 1`;
+  return rows.length > 0;
+}
+
+export async function saveOutcome(db: Db, conversationId: string, outcome: string | null, resolvedAt: Date | null): Promise<void> {
+  await db`update conversations set outcome = ${outcome}, resolved_at = ${resolvedAt}, updated_at = now() where id = ${conversationId}`;
+}
+
+// Section 5.3, rows 12 and 13: only a write in needs_human can be settled, and only once.
+export async function settleWrite(db: Db, writeId: string, inTms: boolean): Promise<boolean> {
+  const rows = await db`
+    update tms_writes set status = ${inTms ? 'confirmed' : 'rejected'}, confirmed_by = ${inTms ? 'human' : null}, finished_at = now()
+    where id = ${writeId} and status = 'needs_human' returning 1`;
+  return rows.length === 1;
 }
 
 export async function lockShipment(db: Db, shipmentId: string): Promise<void> {
@@ -451,7 +507,7 @@ export async function upsertShipment(
     values (${s.tenantId}, ${s.awb}, ${s.brandKey}, ${s.customerName}, ${s.phoneEnc ?? null}, ${s.phoneHash ?? null},
       ${s.phoneMasked ?? null}, ${s.preferredLanguage ?? null}, ${s.line1}, ${s.landmark ?? null}, ${s.city},
       ${s.pincode}, ${s.itemName ?? null}, ${s.codAmount ?? null}, ${s.paymentMode ?? 'COD'})
-    on conflict (tenant_id, awb) do update set updated_at = now()
+    on conflict (tenant_id, awb) do update set updated_at = now(), phone_enc = coalesce(shipments.phone_enc, excluded.phone_enc)
     returning id`;
   return row!.id;
 }
@@ -829,6 +885,69 @@ export async function repliesTo(db: Db, conversationId: string, seq: number): Pr
     where conversation_id = ${conversationId} and seq > ${seq} and sender <> 'customer'
       and seq < coalesce((select min(seq) from messages where conversation_id = ${conversationId} and seq > ${seq} and sender = 'customer'), 2147483647)
     order by seq`;
+}
+
+// ---------- console: users, phones, brands, start (sections 9.6 and 9.7) ----------
+
+// Adds a user, or gives the user with this email a new password, name and rights.
+export async function saveOpsUser(
+  db: Db,
+  u: { email: string; name: string; passwordHash: string; role: 'admin' | 'agent'; phoneAccess: boolean },
+): Promise<string> {
+  const [row] = await db<{ id: string }>`
+    insert into ops_users (email, name, password_hash, role, phone_access)
+    values (${u.email}, ${u.name}, ${u.passwordHash}, ${u.role}, ${u.phoneAccess})
+    on conflict (email) do update set name = excluded.name, password_hash = excluded.password_hash,
+      role = excluded.role, phone_access = excluded.phone_access
+    returning id`;
+  return row!.id;
+}
+
+export async function opsUserByEmail(db: Db, email: string) {
+  const [row] = await db<{ id: string; name: string; role: 'admin' | 'agent'; password_hash: string }>`
+    select id, name, role, password_hash from ops_users where email = ${email}`;
+  return row;
+}
+
+export async function opsUserById(db: Db, id: string) {
+  const [row] = await db<{ name: string; role: 'admin' | 'agent'; phone_access: boolean }>`
+    select name, role, phone_access from ops_users where id = ${id}`;
+  return row;
+}
+
+export async function shipmentPhone(db: Db, shipmentId: string) {
+  const [row] = await db<{ tenant_id: string; awb: string; phone_enc: string | null }>`
+    select tenant_id, awb, phone_enc from shipments where id = ${shipmentId}`;
+  return row;
+}
+
+export async function savePhone(db: Db, shipmentId: string, phoneEnc: string): Promise<void> {
+  await db`update shipments set phone_enc = ${phoneEnc} where id = ${shipmentId}`;
+}
+
+export type BrandSettings = {
+  auto_contact: boolean; tone: 'friendly' | 'formal'; allowed_actions: string[]; languages: string[];
+  remind_after_min: number; handoff_after_min: number;
+};
+
+// False when there is no such brand.
+export async function saveBrandSettings(db: Db, key: string, b: BrandSettings): Promise<boolean> {
+  const rows = await db`
+    update brands set auto_contact = ${b.auto_contact}, tone = ${b.tone},
+      allowed_actions = array(select jsonb_array_elements_text(${json(b.allowed_actions)}::text::jsonb)),
+      languages = array(select jsonb_array_elements_text(${json(b.languages)}::text::jsonb)),
+      remind_after_min = ${b.remind_after_min}, handoff_after_min = ${b.handoff_after_min}, updated_at = now()
+    where key = ${key} returning 1`;
+  return rows.length === 1;
+}
+
+// The newest NDR of a shipment, for "Start chat".
+export async function newestNdr(db: Db, shipmentId: string) {
+  const [row] = await db<{ id: string; tms_ndr_id: string; tenant_id: string; awb: string; has_chat: boolean }>`
+    select n.id, n.ndr_id as tms_ndr_id, n.tenant_id, s.awb, exists (select 1 from conversations c where c.ndr_id = n.id) as has_chat
+    from ndrs n join shipments s on s.id = n.shipment_id
+    where n.shipment_id = ${shipmentId} order by n.attempted_at desc, n.first_seen_at desc limit 1`;
+  return row;
 }
 
 // ---------- setup (scripts/seed.ts) ----------
