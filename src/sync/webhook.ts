@@ -8,12 +8,32 @@ function field(value: unknown, key: string): unknown {
   return value !== null && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined;
 }
 
+const AWB_PATHS = ['awb', 'data.awb', 'ndr.awb'];
+
+function at(body: unknown, path: string): unknown {
+  return path.split('.').reduce<unknown>((value, key) => field(value, key), body);
+}
+
+// Which of the paths we look in holds the AWB, or null.
+export function awbPathInHint(body: unknown): string | null {
+  return AWB_PATHS.find((p) => {
+    const v = at(body, p);
+    return typeof v === 'string' && AWB.test(v);
+  }) ?? null;
+}
+
 // The AWB in `awb`, `data.awb` or `ndr.awb`, or null when there is none that looks like one.
 export function awbFromHint(body: unknown): string | null {
-  for (const candidate of [field(body, 'awb'), field(field(body, 'data'), 'awb'), field(field(body, 'ndr'), 'awb')]) {
-    if (typeof candidate === 'string' && AWB.test(candidate)) return candidate;
-  }
-  return null;
+  const path = awbPathInHint(body);
+  return path ? (at(body, path) as string) : null;
+}
+
+// Fields anywhere in the payload whose value looks like a Dellivery AWB: where the TMS really puts it.
+export function awbLikeFields(body: unknown): string[] {
+  return fieldNames(body).filter((p) => {
+    const v = at(body, p);
+    return typeof v === 'string' && /^DLV[A-Z0-9]{6,20}$/i.test(v);
+  });
 }
 
 // The field names of a payload, as paths ("data.awb"), three levels deep. Values are left out, so

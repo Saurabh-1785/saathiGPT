@@ -3,6 +3,7 @@
 // disabled while it runs and nothing is retried by itself.
 import { type FormEvent, useState } from 'react';
 import { createDemo, type DemoResult, HttpError } from '../api.ts';
+import { type DemoReason, exampleReply, MUMBAI_PINCODE, weekdayInIndia } from '../demo-examples.ts';
 
 const REASONS = [
   { code: 'CUSTOMER_NOT_REACHABLE', label: 'Customer not reachable', hint: 'Courier could not reach the customer' },
@@ -21,6 +22,32 @@ const LANGUAGES = [
 
 type Lang = (typeof LANGUAGES)[number]['code'];
 
+// A reply the judge can copy as the customer's first answer, in the chosen language.
+function Example({ reason, language }: { reason: DemoReason; language: Lang }) {
+  const [copied, setCopied] = useState(false);
+  const text = exampleReply(reason, language, weekdayInIndia(new Date()));
+  const copy = () =>
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  return (
+    <div className="rounded-xl border border-amber/60 bg-amber/10 p-3">
+      <p className="text-sm font-medium">
+        {reason === 'ADDRESS_ISSUE'
+          ? `Sandbox customers are in Mumbai. When the chat asks for the full address, you can send this one (pincode ${MUMBAI_PINCODE} is served):`
+          : 'An example first reply you can send:'}
+      </p>
+      <div className="mt-2 flex items-start gap-2">
+        <p className="msg flex-1 rounded-lg bg-white px-3 py-2 text-[15px]">{text}</p>
+        <button type="button" onClick={copy} className="min-h-10 shrink-0 rounded-lg border border-ink/20 bg-white px-3 text-sm font-semibold">
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function problem(e: unknown): string {
   if (e instanceof HttpError && e.status === 429) return e.message;
   if (e instanceof HttpError && e.status === 502) return 'The TMS did not create the test NDR. Wait a minute, then press the button again.';
@@ -29,7 +56,7 @@ function problem(e: unknown): string {
 }
 
 export function DemoPage() {
-  const [reason, setReason] = useState<string>('CUSTOMER_NOT_REACHABLE');
+  const [reason, setReason] = useState<DemoReason>('CUSTOMER_NOT_REACHABLE');
   const [language, setLanguage] = useState<Lang>('en');
   const [name, setName] = useState('Test Customer');
   const [busy, setBusy] = useState(false);
@@ -70,6 +97,9 @@ export function DemoPage() {
             <p className="mt-1 text-sm text-ink-soft">
               AWB <span className="font-mono">{result.awb}</span>
             </p>
+            <div className="mt-4">
+              <Example reason={reason} language={language} />
+            </div>
             <div className="mt-4 flex flex-col gap-2 sm:flex-row">
               <a href={result.chat_url} className="grid min-h-12 flex-1 place-items-center rounded-2xl bg-amber-deep px-4 font-semibold text-white">
                 Open the customer chat
@@ -111,6 +141,8 @@ export function DemoPage() {
               </div>
               <p className="mt-2 text-xs text-ink-soft">“Not set”: the city decides. Sandbox customers are in Mumbai, so the first message is Hindi, then English.</p>
             </fieldset>
+
+            <Example reason={reason} language={language} />
 
             <label className="block">
               <span className="mb-1 block font-semibold">Customer name</span>

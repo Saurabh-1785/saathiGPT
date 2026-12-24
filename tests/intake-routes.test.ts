@@ -106,6 +106,32 @@ describe('POST /api/webhooks/tms/{secret}', () => {
     for (const value of [ndr.awb, 'Meena', '9876543210', 'X1', 'ndr.created']) expect(logged).not.toContain(value);
   });
 
+  it('keeps the last 20 calls readable with the secret: field and header names, where the AWB was, never a value', async () => {
+    const ndr = fake.addNdr(OWN_KEY, { brand: 'Wakefit' });
+    await app.inject({
+      method: 'POST', url: `/api/webhooks/tms/${SECRET}`, headers: { 'x-tms-event': 'ndr.created' },
+      payload: { event: 'ndr.created', payload: { shipment: { awb: ndr.awb }, customer: { phone: '9876543210' } } },
+    });
+    await hook(SECRET, { data: { awb: ndr.awb } });
+
+    expect((await app.inject({ method: 'GET', url: `/api/webhooks/tms/${'x'.repeat(40)}/recent` })).statusCode).toBe(404);
+    const res = await app.inject({ method: 'GET', url: `/api/webhooks/tms/${SECRET}/recent` });
+    expect(res.statusCode).toBe(200);
+    const [newest, older] = res.json().calls;
+    expect(newest).toMatchObject({ fields: ['data', 'data.awb'], awb_at: 'data.awb', awb_like: ['data.awb'] });
+    expect(older).toMatchObject({
+      awb_at: null,
+      awb_like: ['payload.shipment.awb'],
+    });
+    expect(older.fields).toEqual(['event', 'payload', 'payload.customer', 'payload.customer.phone', 'payload.shipment', 'payload.shipment.awb']);
+    expect(older.headers).toContain('x-tms-event');
+    expect(Date.parse(older.at)).not.toBeNaN();
+    for (const value of [ndr.awb, '9876543210', 'ndr.created']) expect(res.body).not.toContain(value);
+
+    for (let i = 0; i < 25; i++) await hook(SECRET, {});
+    expect((await app.inject({ method: 'GET', url: `/api/webhooks/tms/${SECRET}/recent` })).json().calls).toHaveLength(20);
+  });
+
   it('the same webhook twice makes one conversation', async () => {
     const ndr = fake.addNdr(OWN_KEY, { brand: 'Wakefit' });
     await Promise.all([hook(SECRET, { awb: ndr.awb }), hook(SECRET, { awb: ndr.awb })]);
