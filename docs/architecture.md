@@ -59,3 +59,6 @@ At start each one is read from the TMS first, and in the full read it must be in
 The TMS bodies keep the TMS city in English.
 
 **24 December. The eval report.** `npm run eval` replaces `docs/eval-report.md` only after a full run, with the model and LLM_MODEL=off on every set including the pack; any other run is saved in `eval/results/`.
+
+**24 December. Sandbox check 12.** The webhook body is `{event, data}` with the whole NDR, AWB at `data.awb`, unsigned, sent once about a second after the NDR; there is no route to remove a webhook.
+`GET /api/webhooks/tms/{secret}/recent` shows the field names of the last 20 calls, never values, because the host's logs are not open to us; the lookup did not change.

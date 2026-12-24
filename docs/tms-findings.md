@@ -23,7 +23,7 @@ Docs at `/` are 14 lines of plain text. Everything below that they do not say wa
 | 9 | `GET /v1/ndr?awb=` | A **page** (`data` array, `per_page: 1`), not one record. Unknown AWB: 200 with empty `data`. A closed NDR **still appears**, with an extra field `"status":"closed"` (open ones: `"status":"open"`). | Test hook start |
 | 10 | List order and page size | Insertion order, oldest first (by `ndr_id`; **not** by `attempted_at`). New NDRs are **appended at the end**. `per_page` above 50 is silently capped at 50. Past the end: 200, empty `data`, `next_page: null`. | Each poll must read all pages, or read from the last page backwards |
 | 11 | `POST /v1/sandbox/ndr` | 201 with the full NDR record (same shape as a list row). `language: null` accepted. Unknown `reason_code` accepted without check. **Idempotency-Key is ignored**: the same key twice made two NDRs. All 8 we made were brand **Wakefit**, Mumbai, COD ₹399, one item. AWB format `DLVS` + 8 hex characters (seeded ones are `DLVC28D1nnnnn`). | Demo page |
-| 12 | Webhook | **Not done.** Needs our public URL; run after the first deploy. | `webhook.ts` |
+| 12 | Webhook | Done 24 December, see "Check 12" below. One `POST` per new NDR, about **0.9 s** after it was made, **no repeat** in 9 minutes. Body `{event, data}`, where `data` is the full NDR record, the same shape as a list row; the AWB is at **`data.awb`**. No signature header. There is **no route to list or remove** a webhook. | `webhook.ts`: `data.awb` is one of the paths we already read, so no change |
 | 13 | 31 fast reads | Calls 1 to 30 answered (four of them were random 500s, and they count). Call 31: `429 RATE_LIMITED` with `Retry-After: 49`, whole seconds. The burst started at 07:30:08.6 UTC, the 429 came at 07:30:11.0, and calls worked again at **07:31:00**: 11 + 49 = 60. So the TMS counts 30 calls per **clock minute, a fixed window**, not a sliding one. Calls sent during the pause got 429 and did not make the pause longer. | Our 28-in-61-seconds sliding window always stays under it. Honour `Retry-After` in seconds. |
 | 14 | Address after a booking (fresh shipment) | The booking stays: status `REATTEMPT_SCHEDULED`, same `next_attempt`. | Answer to question a: **yes** |
 | 15 | Opt-out on one AWB, other AWB with the **same phone** | The other AWB still accepts a re-attempt (200) and shows `opted_out: false`. The TMS opt-out is **per AWB**, not per phone. | Answer to question b: **no**. Our own opt-out per phone (section 3.6) is stricter than the TMS. |
@@ -56,7 +56,24 @@ Docs at `/` are 14 lines of plain text. Everything below that they do not say wa
 
 Status values seen: `NDR`, `REATTEMPT_SCHEDULED`, `RTO_CONFIRMED`. Timeline events seen: `DELIVERY_FAILED`, `REATTEMPT_SCHEDULED`, `ADDRESS_UPDATED`, `RTO_CONFIRMED`, `PAYMENT_LINK_SENT`, `CUSTOMER_OPTED_OUT`. Reason codes seen: `CUSTOMER_NOT_REACHABLE`, `COD_NOT_READY`, `CUSTOMER_REFUSED`, `FUTURE_DELIVERY_REQUESTED`, `ADDRESS_ISSUE`.
 
+## Check 12: the webhook
+
+Run on 24 December 2026, 16:18 UTC. `npm run register-webhook -- --probe` registered the probe tenant's webhook to the live app, then one NDR was made with `POST /v1/sandbox/ndr` on the probe tenant. The live app kept the field and header names of the call, never the values (`GET /api/webhooks/tms/{secret}/recent`).
+
+- **Arrival:** one call, 0.9 s after the NDR was made (the live app's clock against ours). Still only that one call 9 minutes later: no repeats.
+- **Body fields:** `event`, `data`, and under `data` the NDR record: `ndr_id`, `awb`, `brand`, `reason_code`, `courier_remark`, `attempt_no`, `attempted_at`, `payment_mode`, `cod_amount`, `customer` (`name`, `phone`, `preferred_language`), `address` (`line1`, `city`, `pincode`), `items`. 18 fields under `data` in all.
+- **The AWB** is at `data.awb`, the only field with an AWB-shaped value. Our lookup (`awb`, `data.awb`, `ndr.awb`) finds it. The body holds the customer's name, phone and address, so we still use only the AWB from it and fetch the record from the TMS.
+- **Headers:** `content-type`, `user-agent`, `x-dellivery-event`, plus the host's proxy headers (`x-envoy-*`, `x-forwarded-*`, `x-request-*`). No signature or secret header, so the secret in our URL is the only check.
+- **Removing a webhook:** the docs list only `POST /v1/webhooks`; `GET` and `DELETE /v1/webhooks` both answer `404 No such route`. The probe webhook therefore stays registered to the live app. A probe call does no harm: the app looks the AWB up in our own tenant, finds nothing and starts no chat.
+
+## The first import and the closed NDRs
+
+The first import against the probe tenant (24 December, 14:17 to 14:20 UTC, throwaway Postgres) saved 1,989 NDRs. A full read at about 16:25 UTC accounts for every one:
+
+- The tenant has 2,000 seeded NDRs (`NDRC28D00001` to `NDRC28D02000`, all present across the open and closed lists) and 12 made by `POST /v1/sandbox/ndr` (AWBs `DLVS…`), 2,012 in all. No NDR is in both lists, and no id repeats.
+- At the time of the import, 2,011 existed (the 12th is the check 12 NDR) and 22 were closed: 20 seeded and 2 made, each by a `REATTEMPT_SCHEDULED` or `RTO_CONFIRMED` before 14:17 UTC. 2,011 − 22 = **1,989 open, exactly what the import saved**. The "11 missing" seeded NDRs are the 20 closed seeded ones, less the 9 open made ones that the import also saved.
+- 3 more seeded NDRs were closed at 15:24 to 15:25 UTC, after the import, so the open list now holds 1,987.
+
 ## Still to check
 
-- Check 12, after the first deploy.
 - A Sunday inside the 3-day window: on Wednesday, Sunday is day +4, so the `BAD_DATE` answer cannot tell "Sunday" from "too far". Repeat on Thursday 24.
