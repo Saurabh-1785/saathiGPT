@@ -1,5 +1,6 @@
 // Every SQL statement of the app, one function each (except metrics.sql).
 import { createHash } from 'node:crypto';
+import { now } from '../clock.ts';
 import type { LlmCall } from '../llm/client.ts';
 import type { Db } from './client.ts';
 
@@ -194,10 +195,12 @@ export async function insertOptOutWrite(
   return row!.id;
 }
 
-export async function markWriteSending(db: Db, writeId: string, fence: number | null): Promise<void> {
+// `checkAt`: when the scheduler should look at the row if this copy never saves the result.
+export async function markWriteSending(db: Db, writeId: string, fence: number | null, checkAt: Date | null = null): Promise<void> {
   await db`
     update tms_writes
-    set status = 'sending', attempts = attempts + 1, lock_fence = ${fence}, first_sent_at = coalesce(first_sent_at, now())
+    set status = 'sending', attempts = attempts + 1, lock_fence = ${fence}, first_sent_at = coalesce(first_sent_at, ${now()}),
+      next_attempt_at = coalesce(${checkAt}, next_attempt_at)
     where id = ${writeId}`;
 }
 
@@ -212,12 +215,14 @@ export type OutboxRow = WriteRow & {
   awb: string;
   first_sent_at: Date | null;
   last_error: string | null;
+  next_attempt_at: Date | null;
+  background_tries: number;
 };
 
 export async function getWrite(db: Db, writeId: string): Promise<OutboxRow | undefined> {
   const [row] = await db<OutboxRow>`
     select w.id, w.tenant_id, w.shipment_id, w.conversation_id, w.proposal_id, w.kind, w.step, w.body, w.status,
-      w.attempts, w.first_sent_at, w.last_error, s.awb
+      w.attempts, w.first_sent_at, w.last_error, w.next_attempt_at, w.background_tries::int as background_tries, s.awb
     from tms_writes w join shipments s on s.id = w.shipment_id
     where w.id = ${writeId}`;
   return row;
@@ -243,10 +248,12 @@ export async function saveWriteResult(
     tmsResponse?: unknown;
     nextAttemptAt?: Date | null;
     undoAttempt?: boolean;
+    backgroundTries?: number;
   },
 ): Promise<boolean> {
   const final = ['confirmed', 'rejected', 'needs_human'].includes(r.status);
   const undo = r.undoAttempt ? 1 : 0;
+  const tries = r.backgroundTries ?? null;
   const response = r.tmsResponse === undefined ? null : json(r.tmsResponse);
   return db.begin(async (tx) => {
     await tx`select 1 from shipments s join tms_writes w on w.shipment_id = s.id where w.id = ${r.writeId} for update of s`;
@@ -255,7 +262,8 @@ export async function saveWriteResult(
           update tms_writes w set status = ${r.status}, confirmed_by = ${r.confirmedBy ?? null},
             last_http = coalesce(${r.lastHttp ?? null}::int, w.last_http), last_error = coalesce(${r.lastError ?? null}::text, w.last_error),
             tms_response = coalesce(${response}::text::jsonb, w.tms_response), next_attempt_at = ${r.nextAttemptAt ?? null},
-            attempts = w.attempts - ${undo}, finished_at = case when ${final} then now() else null end
+            attempts = w.attempts - ${undo}, background_tries = coalesce(${tries}::int, w.background_tries),
+            finished_at = case when ${final} then now() else null end
           from shipment_locks l
           where w.id = ${r.writeId} and l.shipment_id = w.shipment_id and l.holder = ${r.lease.holder} and l.fence = ${r.lease.fence}
           returning w.id`
@@ -263,7 +271,8 @@ export async function saveWriteResult(
           update tms_writes w set status = ${r.status}, confirmed_by = ${r.confirmedBy ?? null},
             last_http = coalesce(${r.lastHttp ?? null}::int, w.last_http), last_error = coalesce(${r.lastError ?? null}::text, w.last_error),
             tms_response = coalesce(${response}::text::jsonb, w.tms_response), next_attempt_at = ${r.nextAttemptAt ?? null},
-            attempts = w.attempts - ${undo}, finished_at = case when ${final} then now() else null end
+            attempts = w.attempts - ${undo}, background_tries = coalesce(${tries}::int, w.background_tries),
+            finished_at = case when ${final} then now() else null end
           where w.id = ${r.writeId}
           returning w.id`;
     return rows.length === 1;
@@ -311,6 +320,70 @@ export async function renewLease(db: Db, shipmentId: string, holder: string, fen
 
 export async function releaseLease(db: Db, shipmentId: string, holder: string, fence: number): Promise<void> {
   await db`update shipment_locks set expires_at = now() where shipment_id = ${shipmentId} and holder = ${holder} and fence = ${fence}`;
+}
+
+export async function leaseExpired(db: Db, shipmentId: string): Promise<boolean> {
+  const [row] = await db<{ held: boolean }>`select expires_at >= now() as held from shipment_locks where shipment_id = ${shipmentId}`;
+  return !row?.held;
+}
+
+// ---------- the scheduler's due lists (section 3.4, 5.3 and 5.4) ----------
+
+export async function dueTimers(db: Db): Promise<{ id: string; at: Date }[]> {
+  return db<{ id: string; at: Date }>`
+    select id, next_action_at as at from conversations where next_action is not null order by next_action_at`;
+}
+
+// Every open write. `at` is null for a write that was never given a time, such as a later step.
+export async function openWrites(db: Db): Promise<{ id: string; at: Date | null }[]> {
+  return db<{ id: string; at: Date | null }>`
+    select id, next_attempt_at as at from tms_writes where status in ('queued','sending','unknown') order by next_attempt_at nulls first`;
+}
+
+// Writes that may have reached the TMS and were first sent before `before` (section 3.3, after a restart).
+export async function oldUnclearWrites(db: Db, before: Date): Promise<string[]> {
+  const rows = await db<{ id: string }>`
+    select id from tms_writes where status in ('sending','unknown') and first_sent_at < ${before} order by first_sent_at`;
+  return rows.map((r) => r.id);
+}
+
+// Claims a due write for this app copy until `until`. Only one copy gets the row back.
+// `force` claims it whatever its time, for the read-back after a restart.
+export async function claimWrite(db: Db, writeId: string, at: Date, until: Date, force: boolean): Promise<boolean> {
+  const rows = await db`
+    update tms_writes set next_attempt_at = ${until}
+    where id = ${writeId} and status in ('queued','sending','unknown')
+      and (${force} or next_attempt_at is null or next_attempt_at <= ${at})
+    returning 1`;
+  return rows.length === 1;
+}
+
+export async function setNextAttempt(db: Db, writeId: string, at: Date | null): Promise<void> {
+  await db`update tms_writes set next_attempt_at = ${at} where id = ${writeId} and status in ('queued','sending','unknown')`;
+}
+
+// Section 5.3, row 8: a `sending` row whose lock has expired. Same key, same body.
+export async function sendingToUnknown(db: Db, writeId: string): Promise<boolean> {
+  const rows = await db`update tms_writes set status = 'unknown' where id = ${writeId} and status = 'sending' returning 1`;
+  return rows.length === 1;
+}
+
+// The writes of one "yes", in step order.
+export async function proposalWrites(db: Db, proposalId: string) {
+  return db<{ id: string; kind: WriteKind; step: number; status: string; attempts: number; last_error: string | null }>`
+    select id, kind, step, status, attempts, last_error from tms_writes where proposal_id = ${proposalId} order by step`;
+}
+
+// The last accepted proposal of a chat, with its actions.
+export async function lastAcceptedProposal(db: Db, conversationId: string) {
+  const [row] = await db<{ id: string; actions: Action[] }>`
+    select id, actions from proposals where conversation_id = ${conversationId} and status = 'accepted'
+    order by decided_at desc limit 1`;
+  return row;
+}
+
+export async function markReminded(db: Db, conversationId: string): Promise<void> {
+  await db`update conversations set reminder_count = 1 where id = ${conversationId}`;
 }
 
 // ---------- conversations, proposals, settings, opt-outs ----------
@@ -425,6 +498,10 @@ export type ChatContext = {
   unclear_count: number;
   reminder_count: number;
   resolved_at: Date | null;
+  next_action: 'remind' | 'handoff' | 'settle' | null;
+  next_action_at: Date | null;
+  // True when the customer wrote after our last message.
+  customer_wrote_last: boolean;
   awb: string;
   customer_name: string;
   phone_hash: string | null;
@@ -452,7 +529,9 @@ export async function chatContext(db: Db, conversationId: string): Promise<ChatC
   const [row] = await db<ChatContext>`
     select c.id, c.tenant_id, c.shipment_id, c.ndr_id, c.source, c.state, c.mode, c.reply_language, c.pending_field,
       c.draft, c.outcome, c.close_reason, c.handoff_reason, c.unclear_count::int as unclear_count,
-      c.reminder_count::int as reminder_count, c.resolved_at,
+      c.reminder_count::int as reminder_count, c.resolved_at, c.next_action, c.next_action_at,
+      coalesce(c.last_customer_at > (select max(m.created_at) from messages m where m.conversation_id = c.id and m.sender <> 'customer'), false)
+        as customer_wrote_last,
       s.awb, s.customer_name, s.phone_hash, s.line1 as ship_line1, s.landmark as ship_landmark, s.pincode as ship_pincode, s.city, s.item_name, s.cod_amount, s.booked_date::text as booked_date,
       s.booked_slot, s.preferred_language, n.reason_code, n.courier_remark,
       b.name as brand_name, b.tone, b.allowed_actions, b.languages, b.remind_after_min, b.handoff_after_min
@@ -558,6 +637,15 @@ export async function closeOpenProposal(db: Db, conversationId: string, status: 
 }
 
 // ---------- opt-outs ----------
+
+// True when the customer of this shipment said STOP, on this chat or on another one with the same phone.
+export async function shipmentOptedOut(db: Db, shipmentId: string): Promise<boolean> {
+  const [row] = await db<{ out: boolean }>`
+    select exists (select 1 from tms_writes where shipment_id = ${shipmentId} and kind = 'opt_out')
+      or exists (select 1 from shipments s join opt_outs o on o.tenant_id = s.tenant_id and o.phone_hash = s.phone_hash
+                 where s.id = ${shipmentId}) as out`;
+  return row!.out;
+}
 
 export async function isOptedOut(db: Db, tenantId: string, phoneHash: string | null): Promise<boolean> {
   if (!phoneHash) return false;

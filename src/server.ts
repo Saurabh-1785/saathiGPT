@@ -1,6 +1,7 @@
 // Start order (section 16.9): open the database (do not wait), read settings, register the routes,
 // listen, and only then run migrations once the database answers. /health never waits for it.
-// The scheduler and the poll come with tasks 11 and 12.
+// After that, in the background: old unclear writes are read back, then overdue timers run.
+// The poll comes with task 12.
 import Fastify from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { flushCompileCache } from 'node:module';
@@ -18,6 +19,7 @@ import { log } from './log.ts';
 import { errorHandling } from './routes/errors.ts';
 import { evalRoutes } from './routes/eval.ts';
 import { healthRoutes } from './routes/health.ts';
+import { createScheduler } from './scheduler.ts';
 import { ingestNdr } from './sync/ingest.ts';
 import { createTmsClient } from './tms/client.ts';
 import { createTenants } from './tms/tenants.ts';
@@ -36,12 +38,17 @@ export function createServices(o: { config: Config; db: Db; tmsFetch?: typeof fe
     limits: { max: config.TMS_WINDOW_MAX, windowMs: config.TMS_WINDOW_MS, pollShare: config.TMS_POLL_SHARE },
   });
   const instanceId = o.instanceId ?? `${hostname()}:${randomUUID().slice(0, 8)}`;
-  const writes = createWriteService({ db, tms, tenantFor: tenants.tenantFor, instanceId, timing: { callTimeoutMs: config.TMS_TIMEOUT_MS } });
+  const scheduler = createScheduler({ db });
+  const writes = createWriteService({
+    db, tms, tenantFor: tenants.tenantFor, instanceId, timing: { callTimeoutMs: config.TMS_TIMEOUT_MS }, onDue: scheduler.write,
+  });
   const llm = llmFromConfig(config);
   const engine = createEngine({
     db, tms, tenantFor: tenants.tenantFor, writes, llm: llm?.read ?? null,
     closes: { morning: config.SLOT_CLOSE_MORNING, afternoon: config.SLOT_CLOSE_AFTERNOON, evening: config.SLOT_CLOSE_EVENING },
+    onTimerSet: scheduler.timer,
   });
+  scheduler.connect({ engine, writes });
   const hashPhone = createPhoneHasher(config.PHONE_HASH_KEY, config.SHARED_TEST_PHONES);
 
   // Once the database answers: migrations under a lock, our own tenant, today's LLM spending.
@@ -55,16 +62,35 @@ export function createServices(o: { config: Config; db: Db; tmsFetch?: typeof fe
     if (llm) llm.addSpent(await q.llmCostSince(db, new Date(`${istDate()}T00:00:00+05:30`)));
   }
   const ready = () => {
-    started ??= whenDatabaseAnswers().catch((e: unknown) => {
-      started = null;
-      throw e;
-    });
+    if (!started) {
+      started = whenDatabaseAnswers().catch((e: unknown) => {
+        started = null;
+        throw e;
+      });
+      started.then(() => background()).catch(() => {});
+    }
     return started;
   };
 
+  // Section 16.9, step 6: once the database is ready, whoever asked first, and never before a
+  // customer request. It runs once per start.
+  let backgroundRun: Promise<void> | null = null;
+  function background(): Promise<void> {
+    backgroundRun ??= ready()
+      .then(() => scheduler.start())
+      .catch((e: unknown) => {
+        backgroundRun = null;
+        log.error('background_start_failed', { error: e });
+      });
+    return backgroundRun;
+  }
+
   return {
     ready,
+    background,
+    stop: scheduler.stop,
     engine,
+    llm,
     hooks: {
       enabled: config.EVAL_HOOKS_ENABLED,
       deadlineMs: config.EVAL_DEADLINE_MS,
@@ -131,6 +157,8 @@ async function main(): Promise<void> {
     stopping = true;
     log.info('stopping');
     setTimeout(() => process.exit(0), STOP_GRACE_MS).unref();
+    // Unfinished writes and timers stay in the database for the next start.
+    services.stop();
     await app.close();
     await db.end();
     process.exit(0);

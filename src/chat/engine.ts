@@ -23,6 +23,8 @@ export type EngineDeps = {
   writes: WriteService;
   llm: LlmReader | null;
   closes: SlotCloses;
+  // Tells the scheduler the chat's next timer; null when it has none.
+  onTimerSet?: (conversationId: string, at: Date | null) => void;
 };
 
 // The deadline of the request: 55 s for the test hooks, 25 s for the web chat (section 14.3).
@@ -52,6 +54,7 @@ const withoutFirstSentence = (text: string) => sentences(text).slice(1).join(' '
 export function createEngine(deps: EngineDeps) {
   const { db, writes } = deps;
   const queues = new Map<string, Promise<unknown>>();
+  const timerSet = (id: string, at: Date | null) => deps.onTimerSet?.(id, at);
 
   // Messages of one chat are handled one after the other (section 3.2, step 2).
   function queued<T>(id: string, fn: () => Promise<T>): Promise<T> {
@@ -190,6 +193,9 @@ export function createEngine(deps: EngineDeps) {
       return;
     }
 
+    // From write_pending a person takes over any refusal (section 5.2, row 22).
+    if (t.c.state === 'write_pending') return handoff(t, 'write_failed');
+
     // Section 6.6: list what worked, then ask about the failed part.
     const donePrefix = done.length ? `${DONE_WORD[t.lang]}\n${done.map((a) => actionLine(a, t.step)).join('\n')}\n` : '';
     const action = actions.find((a) => a.kind === failed.kind)!;
@@ -217,6 +223,12 @@ export function createEngine(deps: EngineDeps) {
     if (!proposal) return repeatResult(t);
     const accepted = await writes.acceptYes({ conversationId: t.c.id, proposalId: proposal.id, messageId: t.messageId });
     if (accepted.verdict === 'human') return handoff(t, accepted.reason === 'needs_human' ? 'write_failed' : 'change_after_booking');
+    if (accepted.verdict === 'opted_out') {
+      // The phone said STOP on another chat: nothing is sent or saved here.
+      t.finished = true;
+      t.out = [];
+      return;
+    }
     if (accepted.verdict === 'already_answered' || accepted.writes.length === 0) {
       move(t, t.c.outcome ? 'resolved' : 'collecting');
       return repeatResult(t);
@@ -238,6 +250,7 @@ export function createEngine(deps: EngineDeps) {
     });
     t.c.state = 'opted_out';
     t.finished = true;
+    timerSet(t.c.id, null);
     for (const id of writeIds) await writes.runWrites([id], { deadlineAt: t.opts.deadlineAt, priority: 1 });
     return sent;
   }
@@ -477,7 +490,7 @@ export function createEngine(deps: EngineDeps) {
     say(t, 'open_question', openQuestion(t));
   }
 
-  // ---------- timers (the scheduler runs them, task 11) ----------
+  // ---------- timers (section 3.4; the scheduler runs them) ----------
 
   function timer(c: q.ChatContext): { nextAction: 'remind' | 'handoff' | 'settle' | null; nextActionAt: Date | null } {
     const at = (min: number) => new Date(now().getTime() + min * 60_000);
@@ -547,8 +560,73 @@ export function createEngine(deps: EngineDeps) {
       await route(t, read, text);
       if (t.finished) return { messages: t.out.map((o) => o.text) };
 
-      await q.saveConversation(db, { ...t.c, ...timer(t.c) });
+      await save(db, t.c, timer(t.c));
       return { messages: await sendBot(db, conversationId, t.out) };
+    });
+  }
+
+  async function save(tx: Db, c: q.ChatContext, next: ReturnType<typeof timer>): Promise<void> {
+    await q.saveConversation(tx, { ...c, ...next });
+    timerSet(c.id, next.nextActionAt);
+  }
+
+  function turnFor(c: q.ChatContext): Turn {
+    const lang = c.reply_language as Lang;
+    return { c: { ...c, draft: { ...c.draft } }, lang, out: [], opts: { deadlineAt: now().getTime() }, messageId: '', step: stepContext(c, lang) };
+  }
+
+  // A timer is due (section 3.4, section 5.2 rows 4, 5, 12, 13 and 26). The row is locked and every
+  // check is made again, so a second app copy firing for the same timer finds nothing to do.
+  async function onTimer(conversationId: string): Promise<void> {
+    await queued(conversationId, () =>
+      db.begin(async (tx) => {
+        await q.lockConversation(tx, conversationId);
+        const c = await q.chatContext(tx, conversationId);
+        if (!c?.next_action || !c.next_action_at) return;
+        if (c.next_action_at.getTime() > now().getTime()) return timerSet(c.id, c.next_action_at);
+        if (c.mode !== 'agent' || c.state === 'opted_out') return save(tx, c, { nextAction: null, nextActionAt: null });
+        const t = turnFor(c);
+        const at = (min: number) => new Date(now().getTime() + min * 60_000);
+
+        if (c.next_action === 'settle') {
+          if (c.state === 'offering_slot') move(t, 'resolved');
+          return save(tx, t.c, { nextAction: null, nextActionAt: null });
+        }
+        // Never a hand-off without the one reminder; a reply since the last message clears the timer.
+        if (!['opening_sent', 'reminded', 'collecting', 'confirming'].includes(c.state) || c.customer_wrote_last) {
+          return save(tx, c, { nextAction: null, nextActionAt: null });
+        }
+        if (c.reminder_count === 0) {
+          const text = render('reminder', t.lang, { name: firstName(c.customer_name), brand: c.brand_name, open_question: openQuestion(t) });
+          const sent = await sendBot(tx, c.id, [{ key: 'reminder', text }]);
+          if (!sent.length) return save(tx, c, { nextAction: null, nextActionAt: null });
+          await q.markReminded(tx, c.id);
+          if (c.state === 'opening_sent') move(t, 'reminded');
+          return save(tx, t.c, { nextAction: 'handoff', nextActionAt: at(c.handoff_after_min) });
+        }
+        handoff(t, 'no_reply', false);
+        return save(tx, t.c, { nextAction: null, nextActionAt: null });
+      }),
+    );
+  }
+
+  // The background writes of the last "yes" are all final (section 5.2, rows 18 to 23). The chat
+  // hears the result only if it is still waiting for it; after STOP or a takeover nothing is sent.
+  async function onWritesSettled(conversationId: string): Promise<void> {
+    await queued(conversationId, async () => {
+      const c = await q.chatContext(db, conversationId);
+      if (!c || c.mode !== 'agent' || !['writing', 'write_pending'].includes(c.state)) return;
+      const proposal = await q.lastAcceptedProposal(db, conversationId);
+      if (!proposal) return;
+      const rows = await q.proposalWrites(db, proposal.id);
+      if (!rows.length || rows.some((r) => ['queued', 'sending', 'unknown'].includes(r.status))) return;
+      const t = turnFor(c);
+      const results: RunResult[] = rows.map((r) => ({
+        id: r.id, kind: r.kind, status: r.status, optedOut: false, ...(r.last_error ? { code: r.last_error } : {}),
+      }));
+      await afterWrites(t, proposal.actions.filter((a) => rows.some((r) => r.kind === a.kind)), results);
+      await save(db, t.c, timer(t.c));
+      await sendBot(db, conversationId, t.out);
     });
   }
 
@@ -600,13 +678,16 @@ export function createEngine(deps: EngineDeps) {
       })
       .join('\n\n');
 
-    return db.begin(async (tx) => {
+    const remindAt = new Date(now().getTime() + s.remind_after_min * 60_000);
+    const started = await db.begin(async (tx) => {
       const id = await q.createConversation(tx, {
         ...base, state: 'opening_sent', pendingField: s.reason_code === 'ADDRESS_ISSUE' ? 'address' : null,
-        nextAction: 'remind', nextActionAt: new Date(now().getTime() + s.remind_after_min * 60_000),
+        nextAction: 'remind', nextActionAt: remindAt,
       });
       return { conversationId: id, messages: await sendBot(tx, id, [{ key, text }]) };
     });
+    timerSet(started.conversationId, remindAt);
+    return started;
   }
 
   // Row 40: a test hook starts the same AWB again. Closes the chat, with no message.
@@ -617,7 +698,7 @@ export function createEngine(deps: EngineDeps) {
       assertMove(c.state as State, 'closed', 'superseded');
       await db.begin(async (tx) => {
         await q.closeOpenProposal(tx, c.id, 'replaced');
-        await q.saveConversation(tx, { ...c, state: 'closed', close_reason: 'superseded', pending_field: null, nextAction: null, nextActionAt: null });
+        await save(tx, { ...c, state: 'closed', close_reason: 'superseded', pending_field: null }, { nextAction: null, nextActionAt: null });
         await q.insertEvent(tx, {
           tenantId: c.tenant_id, shipmentId: c.shipment_id, conversationId, type: 'conversation_closed', actor: 'agent', data: { reason: 'superseded' },
         });
@@ -638,7 +719,7 @@ export function createEngine(deps: EngineDeps) {
     });
   }
 
-  return { startConversation, startForHook, handleCustomerMessage };
+  return { startConversation, startForHook, handleCustomerMessage, onTimer, onWritesSettled };
 }
 
 export type Engine = ReturnType<typeof createEngine>;

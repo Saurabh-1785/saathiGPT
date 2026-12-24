@@ -33,3 +33,9 @@ A wrong key then leaves no row, and the limiter of a refused key is dropped, so 
 
 **23 December. Two brand names with the same key.** The brand key is made from the TMS name, so "Zen Home" and "zen-home" both give `zen-home`; the second gets the key plus 6 characters of a hash of its name.
 Judges may use any brand, and before this a clash made the start fail with 500.
+
+**24 December. Background retries need a count.** Section 4 has no field for which background try a write is on, so migration 0002 adds `tms_writes.background_tries`; after 5 the final read-back runs.
+Every open write always has `next_attempt_at` (a `sending` row gets +30 s), so the scheduler of any app copy finds it, and a copy claims a row before it sends it.
+
+**24 December. Two app copies during a deploy.** Each copy loads the due lists at start and once more 30 s later, to catch what the old copy left during its last 10 seconds.
+A reminder is sent only after the conversation row is locked and checked again, so two copies send one reminder. A refusal that arrives in `write_pending` goes to a person (section 5.2 has no row back to `collecting` from there).

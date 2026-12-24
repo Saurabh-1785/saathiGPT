@@ -8,6 +8,8 @@
 //   and no new automatic write is accepted while one is unknown or needs_human (policy.ts).
 // - The lease is renewed before every call; a copy that lost it does not send or save.
 // - When retries run out we read the shipment back. If it is still unclear, a person decides.
+// - In the background the scheduler retries the same row, with the same key, and claims it first,
+//   so two app copies never send it at the same time.
 import { now } from '../clock.ts';
 import type { Db } from '../db/client.ts';
 import * as q from '../db/queries.ts';
@@ -25,6 +27,10 @@ export type Timing = {
   readbackReserveMs: number;
   leaseRetryMs: number;
   callTimeoutMs: number;
+  // Waits after background tries 1 to 4 (section 5.4). The first wait, 30 s, comes before try 1.
+  backgroundWaitsMs: number[];
+  // How long one background run may take, waiting for its turn included.
+  backgroundRunMs: number;
 };
 
 export const DEFAULT_TIMING: Timing = {
@@ -32,19 +38,34 @@ export const DEFAULT_TIMING: Timing = {
   readbackReserveMs: 6000,
   leaseRetryMs: 250,
   callTimeoutMs: 5000,
+  backgroundWaitsMs: [60_000, 120_000, 240_000, 360_000],
+  backgroundRunMs: 30_000,
 };
 
 // First background retry after the request gave up (section 5.4). The scheduler does the rest.
 export const BACKGROUND_FIRST_WAIT_MS = 30_000;
+const BACKGROUND_TRIES = 5;
+// A row in `sending` is checked this long after the call started, in case no result is ever saved.
+const SENDING_CHECK_MS = 30_000;
+// How long a background run may keep a claimed row before another copy may take it.
+const CLAIM_MS = 90_000;
+// After a restart, a write first sent longer ago than this is read back, not sent again (section 3.3).
+const OLD_WRITE_MS = 15 * 60_000;
 
-export type RunContext = { deadlineAt: number; priority: Priority };
+// `background`: one try per due time, then the next wait or the final read-back.
+// `readBackOnly`: no send at all, one read-back; for an old write after a restart.
+export type RunContext = { deadlineAt: number; priority: Priority; background?: boolean; readBackOnly?: boolean };
 // `code` is the TMS error code of the last try, such as BAD_DATE, when there was one.
 export type RunResult = { id: string; kind: q.WriteKind; status: string; optedOut: boolean; code?: string };
 export type AcceptResult =
   | { verdict: 'go'; writes: q.WriteRow[]; repeat: string[] }
   | { verdict: 'human'; reason: 'write_in_progress' | 'needs_human' | 'policy' }
-  | { verdict: 'already_answered' };
+  | { verdict: 'already_answered' }
+  | { verdict: 'opted_out' };
+// `settled`: every write of that "yes" is final now, so the chat can be told.
+export type DueResult = { conversationId: string | null; settled: boolean };
 
+const OPEN = new Set(['queued', 'sending', 'unknown']);
 const FINAL = new Set(['confirmed', 'rejected', 'cancelled', 'needs_human']);
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const jitter = (ms: number) => Math.round(ms * (0.7 + Math.random() * 0.6));
@@ -55,6 +76,8 @@ export function createWriteService(deps: {
   tenantFor: (tenantId: string) => Promise<TmsTenant>;
   instanceId: string;
   timing?: Partial<Timing>;
+  // Tells the scheduler when a write is due next; null when it needs nothing more.
+  onDue?: (writeId: string, at: Date | null) => void;
 }) {
   const { db, tms } = deps;
   const timing: Timing = { ...DEFAULT_TIMING, ...deps.timing };
@@ -69,6 +92,8 @@ export function createWriteService(deps: {
   async function acceptYes(a: { conversationId: string; proposalId: string; messageId: string }): Promise<AcceptResult> {
     return db.begin(async (tx) => {
       const conv = await q.lockConversation(tx, a.conversationId);
+      // No write after STOP, from the bot or from ops (section 3.6).
+      if (conv && (await q.shipmentOptedOut(tx, conv.shipment_id))) return { verdict: 'opted_out' };
       const proposal = await q.getProposal(tx, a.proposalId);
       if (!conv || !proposal || proposal.status !== 'open' || proposal.conversation_id !== a.conversationId) {
         return { verdict: 'already_answered' };
@@ -127,8 +152,84 @@ export function createWriteService(deps: {
     if (FINAL.has(w.status)) return current(id);
     const tenant = await deps.tenantFor(w.tenant_id);
     // Opt-outs skip the shipment lock: the shared key makes a second one harmless (section 5.3).
-    if (w.kind === 'opt_out') return sendLoop(id, tenant, ctx, null);
-    return locks.withLease(w.shipment_id, ctx.deadlineAt, (lease) => (lease ? sendLoop(id, tenant, ctx, lease) : current(id)));
+    const result = w.kind === 'opt_out'
+      ? await sendLoop(id, tenant, ctx, null)
+      : await locks.withLease(w.shipment_id, ctx.deadlineAt, (lease) => (lease ? sendLoop(id, tenant, ctx, lease) : current(id)));
+    await scheduleNext(id);
+    return result;
+  }
+
+  // Every open write keeps a due time, so the scheduler of any app copy finds it.
+  async function scheduleNext(id: string): Promise<void> {
+    const w = (await q.getWrite(db, id))!;
+    if (!OPEN.has(w.status)) return deps.onDue?.(id, null);
+    let at = w.next_attempt_at;
+    if (!at) {
+      at = new Date(now().getTime() + BACKGROUND_FIRST_WAIT_MS);
+      await q.setNextAttempt(db, id, at);
+    }
+    deps.onDue?.(id, at);
+  }
+
+  // Called by the scheduler when a write is due (sections 3.3, 5.3 row 8, 5.4).
+  // `atStart`: the read-back of old unclear writes, before anything else after a start.
+  async function retryDue(id: string, opts: { atStart?: boolean } = {}): Promise<DueResult | null> {
+    const t = now().getTime();
+    if (!(await q.claimWrite(db, id, now(), new Date(t + CLAIM_MS), opts.atStart ?? false))) {
+      // Another copy has it, or it is already final; in that case the chat may still need telling.
+      const w = await q.getWrite(db, id);
+      if (!w) return null;
+      if (OPEN.has(w.status)) {
+        deps.onDue?.(id, w.next_attempt_at);
+        return null;
+      }
+      return { conversationId: w.conversation_id, settled: await allFinal(w) };
+    }
+    let w = (await q.getWrite(db, id))!;
+    const steps = w.proposal_id ? await q.proposalWrites(db, w.proposal_id) : [];
+    const earlier = steps.filter((s) => s.step < w.step);
+    if (earlier.some((s) => s.status === 'rejected' || s.status === 'cancelled' || s.status === 'needs_human')) {
+      await cancelIfUnsent(id);
+      return { conversationId: w.conversation_id, settled: await allFinal(w) };
+    }
+    if (earlier.some((s) => s.status !== 'confirmed')) {
+      // The earlier step runs this one when it is confirmed.
+      await q.setNextAttempt(db, id, null);
+      deps.onDue?.(id, null);
+      return null;
+    }
+
+    if (w.status === 'sending') {
+      // A copy may still be waiting for the answer. Its lease says so; an opt-out has none.
+      if (w.kind !== 'opt_out' && !(await q.leaseExpired(db, w.shipment_id))) {
+        await q.setNextAttempt(db, id, new Date(t + SENDING_CHECK_MS));
+        deps.onDue?.(id, new Date(t + SENDING_CHECK_MS));
+        return null;
+      }
+      if (await q.sendingToUnknown(db, id)) {
+        await q.insertEvent(db, {
+          tenantId: w.tenant_id, shipmentId: w.shipment_id, conversationId: w.conversation_id, writeId: id,
+          type: 'tms_write_retry', actor: 'worker', data: { write_id: id, kind: w.kind, reason: 'restart' },
+        });
+      }
+      w = (await q.getWrite(db, id))!;
+    }
+
+    const old = (opts.atStart ?? false) && w.status === 'unknown' && w.first_sent_at !== null && w.first_sent_at.getTime() < t - OLD_WRITE_MS;
+    const ctx: RunContext = { deadlineAt: t + timing.backgroundRunMs, priority: 4, background: true, readBackOnly: old };
+    const first = await runWrite(id, ctx);
+    if (first.status === 'confirmed') {
+      const later = steps.filter((s) => s.step > w.step && s.status === 'queued').map((s) => s.id);
+      if (later.length) await runWrites(later, { ...ctx, readBackOnly: false });
+    } else if (first.status === 'rejected' || first.optedOut) {
+      for (const s of steps.filter((x) => x.step > w.step)) await cancelIfUnsent(s.id);
+    }
+    return { conversationId: w.conversation_id, settled: await allFinal(w) };
+  }
+
+  async function allFinal(w: q.OutboxRow): Promise<boolean> {
+    if (!w.proposal_id) return FINAL.has((await q.getWrite(db, w.id))!.status);
+    return (await q.proposalWrites(db, w.proposal_id)).every((s) => FINAL.has(s.status));
   }
 
   async function sendLoop(id: string, tenant: TmsTenant, ctx: RunContext, lease: Lease | null): Promise<RunResult> {
@@ -147,13 +248,20 @@ export function createWriteService(deps: {
         tenantId: w.tenant_id, shipmentId: w.shipment_id, conversationId: w.conversation_id, writeId: id,
         type, actor, data: { write_id: id, kind: w.kind, ...data },
       });
+    // An open row always gets a due time, so a copy that stops here leaves it for the scheduler.
     const save = (r: Omit<Parameters<typeof q.saveWriteResult>[1], 'writeId' | 'lease'>) =>
-      q.saveWriteResult(db, { writeId: id, lease: lease && { holder: lease.holder, fence: lease.fence }, ...r });
+      q.saveWriteResult(db, {
+        writeId: id, lease: lease && { holder: lease.holder, fence: lease.fence },
+        ...r,
+        nextAttemptAt: r.nextAttemptAt ?? (OPEN.has(r.status) ? new Date(now().getTime() + BACKGROUND_FIRST_WAIT_MS) : null),
+      });
     const beforeSend = async () => {
       if (lease && !(await locks.renew(lease))) return false;
-      await q.markWriteSending(db, id, lease?.fence ?? null);
+      await q.markWriteSending(db, id, lease?.fence ?? null, new Date(now().getTime() + SENDING_CHECK_MS));
       attempts++;
-      await event(attempts === 1 ? 'tms_write_started' : 'tms_write_retry', 'agent', { try: attempts, reason: lastProblem });
+      await event(attempts === 1 ? 'tms_write_started' : 'tms_write_retry', 'agent', {
+        try: attempts, reason: lastProblem, ...(ctx.background ? { phase: 'background' } : {}),
+      });
       return true;
     };
 
@@ -196,7 +304,23 @@ export function createWriteService(deps: {
       await event('customer_opted_out', 'tms', { source: 'tms_409_opted_out' });
     };
 
-    tries: for (let tryNo = 0; tryNo <= timing.retryWaitsMs.length; tryNo++) {
+    const giveUp = async (reason: string): Promise<RunResult> => {
+      await save({ status: 'needs_human' });
+      await event('tms_write_failed', 'worker', { reason });
+      log.warn('write_needs_human', { awb: w.awb, code: reason });
+      return { id, kind: w.kind, status: 'needs_human', optedOut };
+    };
+
+    // After a restart, a write first sent long ago is read back, never sent again (section 3.3).
+    if (ctx.readBackOnly) {
+      const rb = await readBack();
+      return rb.match ? confirm(rb.shipment!, 'readback') : giveUp('old_write_not_in_tms');
+    }
+
+    // In the background each due time is one try; inside a request, up to 4 retries.
+    let unclearThisRun = false;
+    const lastTry = ctx.background ? 0 : timing.retryWaitsMs.length;
+    tries: for (let tryNo = 0; tryNo <= lastTry; tryNo++) {
       if (tryNo > 0) {
         const wait = jitter(timing.retryWaitsMs[tryNo - 1]!);
         // Skip a retry that could run past the point where the read-back must start.
@@ -229,12 +353,14 @@ export function createWriteService(deps: {
             return { id, kind: w.kind, status: 'rejected', optedOut };
           }
           unclear = true;
+          unclearThisRun = true;
           lastProblem = `409 ${res.code}`;
           await save({ status: 'unknown', lastHttp: res.status, lastError: res.code });
           continue;
 
         case 'unclear':
           unclear = true;
+          unclearThisRun = true;
           lastProblem = res.status ? `${res.status} ${res.error}` : res.error;
           await save({ status: 'unknown', lastHttp: res.status ?? null, lastError: res.error });
           continue;
@@ -261,6 +387,20 @@ export function createWriteService(deps: {
     }
 
     if (!unclear) return current(id, optedOut);
+    if (ctx.background) {
+      // A try that was never sent (429, deadline) keeps its due time and does not count.
+      if (!unclearThisRun) return current(id, optedOut);
+      const tries = w.background_tries + 1;
+      if (tries < BACKGROUND_TRIES) {
+        const wait = timing.backgroundWaitsMs[tries - 1]!;
+        await save({ status: 'unknown', backgroundTries: tries, nextAttemptAt: new Date(now().getTime() + wait) });
+        return current(id, optedOut);
+      }
+      // The final read-back, straight after the last retry.
+      await save({ status: 'unknown', backgroundTries: tries });
+      const rb = await readBack();
+      return rb.match ? confirm(rb.shipment!, 'readback') : giveUp('retries_used_up');
+    }
     if (now().getTime() <= readbackBy) {
       const rb = await readBack();
       if (rb.match) return confirm(rb.shipment!, 'readback');
@@ -270,7 +410,7 @@ export function createWriteService(deps: {
     return current(id, optedOut);
   }
 
-  return { acceptYes, runWrites, runWrite };
+  return { acceptYes, runWrites, runWrite, retryDue };
 }
 
 export type WriteService = ReturnType<typeof createWriteService>;
