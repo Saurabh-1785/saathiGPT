@@ -1,6 +1,6 @@
-// Saves one NDR once (section 3.1, step 3). Webhook, polling and the test hook all come here;
-// `unique (tenant_id, ndr_id)` means a second delivery of the same NDR changes nothing.
-// Task 12 adds the start gates and the poll.
+// Saves one NDR once (section 3.1, step 3). Webhook, polling, the demo page and the test hook all
+// come here; `unique (tenant_id, ndr_id)` means a second delivery of the same NDR changes nothing.
+// Then the four start gates of step 4 decide whether the customer gets a first message.
 import type { Db } from '../db/client.ts';
 import * as q from '../db/queries.ts';
 import type { Ndr } from '../tms/schemas.ts';
@@ -61,4 +61,12 @@ export async function ingestNdr(
     });
     return { shipmentId, ndrId: newId, isNew: true };
   });
+}
+
+// Section 3.1, step 4. `maxOpen` is MAX_AUTO_OPEN during the first import, and null afterwards:
+// an NDR that arrives later is never held back by it.
+export async function mayContact(db: Db, ids: { tenantId: string; shipmentId: string; ndrId: string }, maxOpen: number | null): Promise<boolean> {
+  const g = await q.contactGate(db, ids);
+  if (!g.auto_contact || g.opted_out || g.live_for_ndr) return false;
+  return maxOpen === null || g.live_open < maxOpen;
 }

@@ -204,6 +204,11 @@ export function createTmsClient(cfg: { baseUrl: string; timeoutMs: number; fetch
       return page.data[0] ?? null;
     },
 
+    // One page of open NDRs, oldest first. The sandbox caps per_page at 50.
+    openNdrPage(tenant: TmsTenant, page: number, opts: CallOptions): Promise<S.NdrPage> {
+      return read(tenant, `/v1/ndr?status=open&page=${page}&per_page=${PAGE_SIZE}`, S.NdrPage, opts);
+    },
+
     // Reads open NDRs page by page from `fromPage`, calling onPage after each, until next_page is null.
     async listOpenNdrs(
       tenant: TmsTenant,

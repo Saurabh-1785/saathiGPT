@@ -1,0 +1,22 @@
+// In-memory version numbers (section 3.1, step 7). For each chat, the highest message seq this app
+// has saved or read. The chat page checks for new messages every 3 seconds; when it already has
+// this seq, the answer comes from here and the database is not touched (rule 9).
+//
+// A seq only goes up. It may be noted before its transaction commits; a reader then sees it is
+// behind, asks the database, and asks again on the next check until the row is there.
+
+const MAX_CHATS = 20_000;
+const lastSeqs = new Map<string, number>();
+
+export function noteSeq(conversationId: string, seq: number): void {
+  const known = lastSeqs.get(conversationId);
+  if (known !== undefined && known >= seq) return;
+  lastSeqs.delete(conversationId);
+  lastSeqs.set(conversationId, seq);
+  if (lastSeqs.size > MAX_CHATS) lastSeqs.delete(lastSeqs.keys().next().value!);
+}
+
+// Undefined when this app has not seen the chat since it started.
+export function lastSeq(conversationId: string): number | undefined {
+  return lastSeqs.get(conversationId);
+}

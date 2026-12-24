@@ -1,0 +1,252 @@
+// The first import, the 10-minute poll, the 6-hour full read (section 3.1) and the webhook hint
+// (section 9.3), for our own TMS key only.
+//
+// The TMS lists open NDRs oldest first and adds new ones at the end (docs/tms-findings.md, check 10).
+// - The first import reads forward and saves sync_state.next_page after each page, so a stop
+//   continues from there. Only it is limited by MAX_AUTO_OPEN.
+// - A poll reads from the last page backwards until a page holds nothing new, then saves the new
+//   NDRs oldest first. If the app stops while saving, the unsaved ones are the newest, so the next
+//   poll still finds them before it reaches a page it fully knows.
+// - The ids of saved NDRs are kept in memory: a poll that finds nothing new sends no query (rule 9).
+import type { Engine } from '../chat/engine.ts';
+import { now } from '../clock.ts';
+import type { Db } from '../db/client.ts';
+import * as q from '../db/queries.ts';
+import { log } from '../log.ts';
+import type { Timers } from '../scheduler.ts';
+import type { TmsClient, TmsTenant } from '../tms/client.ts';
+import type { Ndr } from '../tms/schemas.ts';
+import { type Ingested, mayContact } from './ingest.ts';
+import { awbFromHint } from './webhook.ts';
+
+const PAGE_SIZE = 50;
+const FULL_READ_EVERY_MS = 6 * 60 * 60_000;
+// A webhook with no AWB runs a poll at most this often.
+const HINT_POLL_GAP_MS = 2 * 60_000;
+const POLL = { priority: 5 } as const;
+const FETCH = { priority: 2 } as const;
+
+const realTimers: Timers = {
+  set: (fn, ms) => setTimeout(fn, ms).unref(),
+  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+export type SyncDeps = {
+  db: Db;
+  tms: TmsClient;
+  ingest: (tenantId: string, ndr: Ndr, source: 'poll' | 'webhook' | 'demo') => Promise<Ingested>;
+  engine: Pick<Engine, 'startConversation'>;
+  maxAutoOpen: number;
+  intervalMs: number;
+  startDelayMs: number;
+  // SYNC_ENABLED. When false, a webhook with an AWB still fetches it, but nothing polls.
+  pollsEnabled?: boolean;
+  timers?: Timers;
+};
+
+export function createSync(d: SyncDeps) {
+  const timers = d.timers ?? realTimers;
+  const pollsEnabled = d.pollsEnabled ?? true;
+  const known = new Set<string>();
+  const fetching = new Set<string>();
+  const queues = new Map<string, Promise<unknown>>();
+  const pending = new Set<Promise<unknown>>();
+  let own: { tenantId: string; tenant: TmsTenant } | null = null;
+  let importDone = false;
+  let nextPage = 1;
+  let lastPage = 1;
+  let lastFullAt = now().getTime();
+  let lastHintPollAt = -Infinity;
+  let running: Promise<void> | null = null;
+  let handle: unknown = null;
+  let stopped = true;
+
+  function me(): { tenantId: string; tenant: TmsTenant } {
+    if (!own) throw new Error('sync is not loaded');
+    return own;
+  }
+
+  function track<T>(p: Promise<T>): Promise<T> {
+    pending.add(p);
+    p.then(() => pending.delete(p), () => pending.delete(p));
+    return p;
+  }
+
+  // One NDR at a time, so the webhook, the poll and the demo page never race on the same NDR.
+  function oneAtATime<T>(ndrId: string, fn: () => Promise<T>): Promise<T> {
+    const run = (queues.get(ndrId) ?? Promise.resolve()).then(fn, fn);
+    const tail = run.catch(() => {});
+    queues.set(ndrId, tail);
+    void tail.then(() => {
+      if (queues.get(ndrId) === tail) queues.delete(ndrId);
+    });
+    return run;
+  }
+
+  // Once, after the database answers: the saved NDR ids and where the first import stopped.
+  async function load(o: { tenantId: string; tenant: TmsTenant }): Promise<void> {
+    own = o;
+    for (const id of await q.knownNdrIds(d.db, o.tenantId)) known.add(id);
+    const state = await q.syncState(d.db, o.tenantId);
+    importDone = state.import_done;
+    nextPage = state.next_page;
+    lastPage = Math.max(1, Math.ceil(known.size / PAGE_SIZE));
+  }
+
+  // Steps 2 to 6 of section 3.1 for one NDR. A known id ends here, with no database call.
+  async function receive(ndr: Ndr, source: 'poll' | 'webhook', maxOpen: number | null): Promise<void> {
+    if (known.has(ndr.ndr_id)) return;
+    await oneAtATime(ndr.ndr_id, async () => {
+      if (known.has(ndr.ndr_id)) return;
+      const { tenantId } = me();
+      const ids = await d.ingest(tenantId, ndr, source);
+      known.add(ndr.ndr_id);
+      if (!ids.isNew || ndr.status === 'closed') return;
+      const gate = { tenantId, shipmentId: ids.shipmentId, ndrId: ids.ndrId };
+      if (await mayContact(d.db, gate, maxOpen)) await d.engine.startConversation({ ...gate, source: 'live' });
+    });
+  }
+
+  // `rows` oldest first.
+  async function saveAll(rows: Ndr[], maxOpen: number | null): Promise<void> {
+    const fresh = rows.filter((n) => !known.has(n.ndr_id));
+    if (fresh.length === 0) return;
+    for (const ndr of fresh) await receive(ndr, 'poll', maxOpen);
+    await q.noteNewNdrs(d.db, me().tenantId);
+  }
+
+  async function firstImport(): Promise<void> {
+    const { tenantId, tenant } = me();
+    if (importDone) return;
+    await d.tms.listOpenNdrs(tenant, nextPage, async (page, rows, next) => {
+      await saveAll(rows, d.maxAutoOpen);
+      if (rows.length) lastPage = page;
+      nextPage = next ?? page;
+      importDone = next === null;
+      await q.saveImportPage(d.db, tenantId, nextPage, importDone);
+    }, POLL);
+  }
+
+  async function poll(): Promise<void> {
+    if (!importDone) return firstImport();
+    const { tenant } = me();
+    let res = await d.tms.openNdrPage(tenant, lastPage, POLL);
+    const last = Math.max(1, Math.ceil(res.total / res.per_page));
+    if (last !== lastPage) res = await d.tms.openNdrPage(tenant, last, POLL);
+    lastPage = last;
+
+    const pages: Ndr[][] = [];
+    for (let page = last; ; ) {
+      if (res.data.every((n) => known.has(n.ndr_id))) break;
+      pages.unshift(res.data);
+      if (page === 1) break;
+      page--;
+      res = await d.tms.openNdrPage(tenant, page, POLL);
+    }
+    await saveAll(pages.flat(), null);
+  }
+
+  // The safety net: every page, from the first.
+  async function fullRead(): Promise<void> {
+    const rows: Ndr[] = [];
+    await d.tms.listOpenNdrs(me().tenant, 1, async (page, data) => {
+      rows.push(...data);
+      if (data.length) lastPage = page;
+    }, POLL);
+    lastFullAt = now().getTime();
+    await saveAll(rows, null);
+  }
+
+  // One sync job at a time; a second asks to share the one running.
+  function exclusive(work: () => Promise<void>): Promise<void> {
+    running ??= work()
+      .catch((error: unknown) => log.error('sync_failed', { error }))
+      .finally(() => {
+        running = null;
+      });
+    return track(running);
+  }
+
+  function nextJob(): Promise<void> {
+    if (!importDone) return firstImport();
+    if (now().getTime() - lastFullAt >= FULL_READ_EVERY_MS) return fullRead();
+    return poll();
+  }
+
+  function schedule(ms: number): void {
+    if (stopped) return;
+    if (handle !== null) timers.clear(handle);
+    handle = timers.set(() => {
+      handle = null;
+      void track(exclusive(nextJob).then(() => schedule(d.intervalMs)));
+    }, ms);
+  }
+
+  async function fetchAwb(awb: string): Promise<void> {
+    if (fetching.has(awb)) return;
+    fetching.add(awb);
+    try {
+      const ndr = await d.tms.findNdr(me().tenant, awb, FETCH);
+      if (ndr && ndr.status !== 'closed') await receive(ndr, 'webhook', null);
+    } catch (error) {
+      log.error('webhook_fetch_failed', { error });
+    } finally {
+      fetching.delete(awb);
+    }
+  }
+
+  return {
+    load,
+    firstImport,
+    poll,
+    fullRead,
+
+    start(): void {
+      if (!pollsEnabled) return;
+      stopped = false;
+      lastFullAt = now().getTime();
+      schedule(d.startDelayMs);
+    },
+
+    stop(): void {
+      stopped = true;
+      if (handle !== null) timers.clear(handle);
+      handle = null;
+    },
+
+    // A webhook call. Only an AWB is taken from it; anything else only asks for a poll.
+    hint(body: unknown): Promise<void> {
+      const awb = awbFromHint(body);
+      if (awb) return track(fetchAwb(awb));
+      if (!pollsEnabled || now().getTime() - lastHintPollAt < HINT_POLL_GAP_MS) return Promise.resolve();
+      lastHintPollAt = now().getTime();
+      return exclusive(nextJob);
+    },
+
+    // A demo NDR (section 9.5): saved and started at once, with no start gates. If the webhook
+    // already started it, that chat is the answer.
+    startDemo(ndr: Ndr): Promise<string> {
+      return oneAtATime(ndr.ndr_id, async () => {
+        const { tenantId } = me();
+        const ids = await d.ingest(tenantId, ndr, 'demo');
+        known.add(ndr.ndr_id);
+        const live = await q.liveConversationForNdr(d.db, ids.ndrId);
+        if (live) return live;
+        const started = await d.engine.startConversation({ tenantId, shipmentId: ids.shipmentId, ndrId: ids.ndrId, source: 'demo' });
+        return started.conversationId;
+      });
+    },
+
+    // Runs work in the background, counted by whenIdle().
+    later(work: () => Promise<void>): void {
+      void track(work().catch((error: unknown) => log.error('sync_failed', { error })));
+    },
+
+    // For tests and shutdown: resolves when no sync work is left.
+    async whenIdle(): Promise<void> {
+      while (pending.size) await Promise.allSettled([...pending]);
+    },
+  };
+}
+
+export type Sync = ReturnType<typeof createSync>;

@@ -2,6 +2,7 @@
 // that the customer has not opted out and that no person has taken over (section 8.6, last row).
 import type { Db } from '../db/client.ts';
 import * as q from '../db/queries.ts';
+import { noteSeq } from '../live.ts';
 import { maskText } from '../read/mask.ts';
 
 export type Outgoing = { key: string; text: string; hasAddress?: boolean };
@@ -14,7 +15,8 @@ export async function sendBot(
   opts: { stopConfirmation?: boolean } = {},
 ): Promise<string[]> {
   if (messages.length === 0) return [];
-  return db.begin(async (tx) => {
+  let lastSaved = 0;
+  const sent = await db.begin(async (tx) => {
     const [c] = await tx<{ state: string; mode: string; tenant_id: string; shipment_id: string; phone_hash: string | null; customer_name: string }>`
       select c.state, c.mode, c.tenant_id, c.shipment_id, s.phone_hash, s.customer_name
       from conversations c join shipments s on s.id = c.shipment_id
@@ -42,7 +44,11 @@ export async function sendBot(
         tenantId: c.tenant_id, shipmentId: c.shipment_id, conversationId, type: 'message_sent', actor: 'agent',
         data: { template_key: m.key, seq: saved.seq },
       });
+      lastSaved = saved.seq;
     }
     return messages.map((m) => m.text);
   });
+  // The chat page's next check sees the new seq (src/live.ts).
+  if (lastSaved) noteSeq(conversationId, lastSaved);
+  return sent;
 }

@@ -39,3 +39,15 @@ Every open write always has `next_attempt_at` (a `sending` row gets +30 s), so t
 
 **24 December. Two app copies during a deploy.** Each copy loads the due lists at start and once more 30 s later, to catch what the old copy left during its last 10 seconds.
 A reminder is sent only after the conversation row is locked and checked again, so two copies send one reminder. A refusal that arrives in `write_pending` goes to a person (section 5.2 has no row back to `collecting` from there).
+
+**24 December. Chat and demo pages: React and Tailwind, with four added packages.** Section 2.4 lacks react-dom and the Tailwind Vite plugin, so the owner approved react-dom, @tailwindcss/vite and the two React type packages (types only).
+Three Vite entries (home and console, chat, demo); the chat page is 74 KB gzip, and `npm run build` fails above 100 KB or if the chat page loads the console entry.
+
+**24 December. Two fields added to the chat API (section 9.4).** `GET /api/chat/{token}` also answers `writer` (`bot` or `team`), so the header changes after a takeover even before the team writes.
+The customer's own messages carry their `client_msg_id`, so the page matches a "sending" or "not sent" bubble to the saved message and never shows it twice.
+
+**24 December. New messages from memory.** The 3-second check is answered from `src/live.ts`, the highest seq this app saved or read for each chat, so an open chat never keeps Neon awake.
+A seq is noted after its message is saved; a check that is behind asks the database, and the answer's `last_seq` is never past what the database returned.
+
+**24 December. One NDR at a time in the sync.** The webhook, the poll and the demo page pass each NDR id through one in-memory queue, so they never race on the same NDR; the demo page reuses a chat the webhook already started.
+The opt-out gate of section 3.1 makes no conversation row at all, so the shipment shows in "Not contacted".

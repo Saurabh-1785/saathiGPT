@@ -716,6 +716,109 @@ export async function savePincodeServed(db: Db, pincode: string): Promise<void> 
   await db`insert into pincode_cache (pincode) values (${pincode}) on conflict (pincode) do update set checked_at = now()`;
 }
 
+// ---------- sync (section 3.1) ----------
+
+// The TMS ids of every NDR saved for this tenant, loaded once when the sync starts.
+export async function knownNdrIds(db: Db, tenantId: string): Promise<string[]> {
+  const rows = await db<{ ndr_id: string }>`select ndr_id from ndrs where tenant_id = ${tenantId}`;
+  return rows.map((r) => r.ndr_id);
+}
+
+export async function syncState(db: Db, tenantId: string): Promise<{ import_done: boolean; next_page: number }> {
+  await db`insert into sync_state (tenant_id) values (${tenantId}) on conflict (tenant_id) do nothing`;
+  const [row] = await db<{ import_done: boolean; next_page: number }>`
+    select import_done, next_page from sync_state where tenant_id = ${tenantId}`;
+  return row!;
+}
+
+export async function saveImportPage(db: Db, tenantId: string, nextPage: number, done: boolean): Promise<void> {
+  await db`
+    update sync_state set next_page = ${nextPage}, import_done = ${done}, updated_at = now() where tenant_id = ${tenantId}`;
+}
+
+export async function noteNewNdrs(db: Db, tenantId: string): Promise<void> {
+  await db`update sync_state set last_new_at = now(), updated_at = now() where tenant_id = ${tenantId}`;
+}
+
+// The four start gates of section 3.1, step 4, in one query. `live_open` counts the chats this
+// tenant opened by itself that are still going, for MAX_AUTO_OPEN.
+export async function contactGate(db: Db, o: { tenantId: string; shipmentId: string; ndrId: string }) {
+  const [row] = await db<{ auto_contact: boolean; opted_out: boolean; live_for_ndr: boolean; live_open: number }>`
+    select b.auto_contact,
+      exists (select 1 from opt_outs o where o.tenant_id = s.tenant_id and o.phone_hash = s.phone_hash) as opted_out,
+      exists (select 1 from conversations c where c.ndr_id = ${o.ndrId} and c.state not in ('resolved', 'closed', 'opted_out')) as live_for_ndr,
+      (select count(*)::int from conversations c where c.tenant_id = ${o.tenantId} and c.source = 'live'
+         and c.state not in ('resolved', 'closed', 'opted_out')) as live_open
+    from shipments s join brands b on b.key = s.brand_key
+    where s.id = ${o.shipmentId}`;
+  return row!;
+}
+
+export async function liveConversationForNdr(db: Db, ndrId: string): Promise<string | undefined> {
+  const [row] = await db<{ id: string }>`
+    select id from conversations where ndr_id = ${ndrId} and state not in ('resolved', 'closed', 'opted_out')`;
+  return row?.id;
+}
+
+export async function chatToken(db: Db, conversationId: string): Promise<string> {
+  const [row] = await db<{ chat_token: string }>`select chat_token from conversations where id = ${conversationId}`;
+  return row!.chat_token;
+}
+
+// ---------- customer chat (section 9.4) ----------
+
+export type ChatMessage = { seq: number; sender: 'customer' | 'agent' | 'human'; body: string; client_msg_id: string | null; created_at: Date };
+
+export async function chatByToken(db: Db, token: string) {
+  const [row] = await db<{ id: string; mode: 'agent' | 'human'; reply_language: string; brand: string; item: string | null; opted_out: boolean }>`
+    select c.id, c.mode, c.reply_language, b.name as brand, s.item_name as item,
+      c.state = 'opted_out' or exists (
+        select 1 from opt_outs o where o.tenant_id = s.tenant_id and o.phone_hash = s.phone_hash) as opted_out
+    from conversations c join shipments s on s.id = c.shipment_id join brands b on b.key = s.brand_key
+    where c.chat_token = ${token}`;
+  return row;
+}
+
+export async function chatMessages(db: Db, conversationId: string, afterSeq: number): Promise<ChatMessage[]> {
+  return db<ChatMessage>`
+    select seq, sender, body, client_msg_id, created_at from messages
+    where conversation_id = ${conversationId} and seq > ${afterSeq} order by seq`;
+}
+
+export async function lastSeqOf(db: Db, conversationId: string): Promise<number> {
+  const [row] = await db<{ last_seq: number }>`select last_seq from conversations where id = ${conversationId}`;
+  return row?.last_seq ?? 0;
+}
+
+export async function seqOfClientMessage(db: Db, conversationId: string, clientMsgId: string): Promise<number | undefined> {
+  const [row] = await db<{ seq: number }>`
+    select seq from messages where conversation_id = ${conversationId} and client_msg_id = ${clientMsgId}`;
+  return row?.seq;
+}
+
+// What we sent after one customer message, up to the customer's next message.
+export async function repliesTo(db: Db, conversationId: string, seq: number): Promise<ChatMessage[]> {
+  return db<ChatMessage>`
+    select seq, sender, body, client_msg_id, created_at from messages
+    where conversation_id = ${conversationId} and seq > ${seq} and sender <> 'customer'
+      and seq < coalesce((select min(seq) from messages where conversation_id = ${conversationId} and seq > ${seq} and sender = 'customer'), 2147483647)
+    order by seq`;
+}
+
+// ---------- setup (scripts/seed.ts) ----------
+
+// Only the brands in `names` contact customers by themselves.
+export async function setAutoContact(db: Db, names: string[]): Promise<void> {
+  await db`
+    update brands set auto_contact = name in (select jsonb_array_elements_text(${json(names)}::text::jsonb)), updated_at = now()`;
+}
+
+export async function saveSetting(db: Db, key: string, value: unknown): Promise<void> {
+  await db`
+    insert into app_settings (key, value) values (${key}, ${json(value)}::text::jsonb)
+    on conflict (key) do update set value = excluded.value, updated_at = now()`;
+}
+
 // ---------- the timeline ----------
 
 export async function insertEvent(

@@ -2,9 +2,9 @@
 import { addDays } from '../clock.ts';
 import type { Slot } from '../rules/dates.ts';
 import { cleanFilledValue } from '../rules/outgoing.ts';
-import { ADDRESS_PROBLEM, MULTI_LINE, PARTS, TEXT } from './template-text.ts';
+import { ADDRESS_PROBLEM, MULTI_LINE, PAGE_TEXT, PARTS, TEXT } from './template-text.ts';
 
-export { ADDRESS_PROBLEM, MULTI_LINE, PARTS, TEXT };
+export { ADDRESS_PROBLEM, MULTI_LINE, PAGE_TEXT, PARTS, TEXT };
 
 export const LANGS = ['en', 'hinglish', 'hi', 'ta'] as const;
 export type Lang = (typeof LANGS)[number];

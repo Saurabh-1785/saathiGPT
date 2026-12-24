@@ -1,11 +1,12 @@
 // Start order (section 16.9): open the database (do not wait), read settings, register the routes,
 // listen, and only then run migrations once the database answers. /health never waits for it.
-// After that, in the background: old unclear writes are read back, then overdue timers run.
-// The poll comes with task 12.
+// After that, in the background: old unclear writes are read back, then overdue timers run, and
+// the sync waits POLL_START_DELAY_S before its first import or poll.
 import Fastify from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { flushCompileCache } from 'node:module';
 import { hostname } from 'node:os';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createEngine } from './chat/engine.ts';
 import { fixClock, istDate } from './clock.ts';
@@ -16,11 +17,16 @@ import { migrate } from './db/migrate.ts';
 import * as q from './db/queries.ts';
 import { llmFromConfig } from './llm/client.ts';
 import { log } from './log.ts';
+import { chatRoutes } from './routes/chat.ts';
+import { demoRoutes } from './routes/demo.ts';
 import { errorHandling } from './routes/errors.ts';
 import { evalRoutes } from './routes/eval.ts';
 import { healthRoutes } from './routes/health.ts';
+import { staticRoutes } from './routes/static.ts';
+import { webhookRoutes } from './routes/webhook.ts';
 import { createScheduler } from './scheduler.ts';
 import { ingestNdr } from './sync/ingest.ts';
+import { createSync } from './sync/poll.ts';
 import { createTmsClient } from './tms/client.ts';
 import { createTenants } from './tms/tenants.ts';
 import { createWriteService } from './write/service.ts';
@@ -50,6 +56,17 @@ export function createServices(o: { config: Config; db: Db; tmsFetch?: typeof fe
   });
   scheduler.connect({ engine, writes });
   const hashPhone = createPhoneHasher(config.PHONE_HASH_KEY, config.SHARED_TEST_PHONES);
+  const ingest = (tenantId: string, ndr: Parameters<typeof ingestNdr>[3], source: Parameters<typeof ingestNdr>[4]) =>
+    ingestNdr(db, { hashPhone, pilotBrands: config.PILOT_BRANDS }, tenantId, ndr, source);
+  const sync = createSync({
+    db, tms, ingest, engine,
+    maxAutoOpen: config.MAX_AUTO_OPEN,
+    intervalMs: config.POLL_INTERVAL_MIN * 60_000,
+    startDelayMs: config.POLL_START_DELAY_S * 1000,
+    pollsEnabled: config.SYNC_ENABLED,
+  });
+  const ownTenant = () => tenants.forKey(config.TMS_API_KEY);
+  let ownTenantId: string | null = null;
 
   // Once the database answers: migrations under a lock, our own tenant, today's LLM spending.
   // If it fails, the next request tries again; nothing retries on a timer (rule 9).
@@ -58,7 +75,10 @@ export function createServices(o: { config: Config; db: Db; tmsFetch?: typeof fe
     const t = performance.now();
     const applied = await migrate(db);
     log.info('database_ready', { first_db_ms: Math.round(performance.now() - t), count: applied.length });
-    await tenants.idFor(config.TMS_API_KEY, 'own').catch((error: unknown) => log.error('own_tenant_failed', { error }));
+    ownTenantId = await tenants.idFor(config.TMS_API_KEY, 'own').catch((error: unknown) => {
+      log.error('own_tenant_failed', { error });
+      return null;
+    });
     if (llm) llm.addSpent(await q.llmCostSince(db, new Date(`${istDate()}T00:00:00+05:30`)));
   }
   const ready = () => {
@@ -72,12 +92,30 @@ export function createServices(o: { config: Config; db: Db; tmsFetch?: typeof fe
     return started;
   };
 
+  // The sync needs our own tenant: its saved NDR ids and where the first import stopped.
+  let syncLoad: Promise<void> | null = null;
+  function syncReady(): Promise<void> {
+    syncLoad ??= ready()
+      .then(() => {
+        if (!ownTenantId) throw new Error('our own TMS tenant is not saved yet');
+        return sync.load({ tenantId: ownTenantId, tenant: ownTenant() });
+      })
+      .catch((e: unknown) => {
+        syncLoad = null;
+        throw e;
+      });
+    return syncLoad;
+  }
+
   // Section 16.9, step 6: once the database is ready, whoever asked first, and never before a
   // customer request. It runs once per start.
   let backgroundRun: Promise<void> | null = null;
   function background(): Promise<void> {
     backgroundRun ??= ready()
-      .then(() => scheduler.start())
+      .then(() => {
+        if (config.SYNC_ENABLED) sync.later(() => syncReady().then(() => sync.start()));
+        return scheduler.start();
+      })
       .catch((e: unknown) => {
         backgroundRun = null;
         log.error('background_start_failed', { error: e });
@@ -88,15 +126,25 @@ export function createServices(o: { config: Config; db: Db; tmsFetch?: typeof fe
   return {
     ready,
     background,
-    stop: scheduler.stop,
+    stop: () => {
+      scheduler.stop();
+      sync.stop();
+    },
     engine,
     llm,
+    sync,
+    chat: { db, engine, deadlineMs: config.CHAT_DEADLINE_MS, ready },
+    demo: { enabled: config.DEMO_PAGE_ENABLED, db, tms, ownTenant, sync, deadlineMs: config.CHAT_DEADLINE_MS, ready: syncReady },
+    webhook: {
+      secret: config.TMS_WEBHOOK_SECRET,
+      onHint: (body: unknown) => sync.later(() => syncReady().then(() => sync.hint(body))),
+    },
+    webRoot: resolve('dist/web'),
     hooks: {
       enabled: config.EVAL_HOOKS_ENABLED,
       deadlineMs: config.EVAL_DEADLINE_MS,
       db, tms, tenants, engine, ready,
-      ingest: (tenantId: string, ndr: Parameters<typeof ingestNdr>[3]) =>
-        ingestNdr(db, { hashPhone, pilotBrands: config.PILOT_BRANDS }, tenantId, ndr, 'eval'),
+      ingest: (tenantId: string, ndr: Parameters<typeof ingestNdr>[3]) => ingest(tenantId, ndr, 'eval'),
     },
   };
 }
@@ -115,7 +163,12 @@ export function buildServer(services?: Services) {
 
   errorHandling(app);
   healthRoutes(app);
-  if (services) app.register(async (scope) => evalRoutes(scope, services.hooks));
+  if (!services) return app;
+  app.register(async (scope) => evalRoutes(scope, services.hooks));
+  app.register(async (scope) => chatRoutes(scope, services.chat));
+  app.register(async (scope) => demoRoutes(scope, services.demo));
+  webhookRoutes(app, services.webhook);
+  staticRoutes(app, { root: services.webRoot, demoEnabled: services.demo.enabled });
   return app;
 }
 

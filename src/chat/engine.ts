@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { istDate, now } from '../clock.ts';
 import type { Db } from '../db/client.ts';
 import * as q from '../db/queries.ts';
+import { noteSeq } from '../live.ts';
 import { historyLines, lastQuestion, proposalSummary, type PromptFacts } from '../llm/prompt.v1.ts';
 import { readMessage, type LlmReader, type ReadResult } from '../read/reader.ts';
 import { THANKS } from '../read/words.ts';
@@ -531,6 +532,7 @@ export function createEngine(deps: EngineDeps) {
       const msg = await q.insertMessage(db, {
         conversationId, sender: 'customer', body: text, bodyMasked: String(read.masked), hasAddress: read.hasAddress, clientMsgId: opts.clientMsgId ?? null,
       });
+      noteSeq(conversationId, msg.seq);
       if (read.llmCall) await q.insertLlmCall(db, { ...read.llmCall, conversationId, messageId: msg.id });
       const ev = (type: string, data: Record<string, unknown>) =>
         q.insertEvent(db, { tenantId: c.tenant_id, shipmentId: c.shipment_id, conversationId, type, actor: 'customer', data });

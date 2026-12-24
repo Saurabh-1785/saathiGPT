@@ -1,7 +1,7 @@
 // Section 6 and 8.6: all keys in all languages, the same variables, and no money promises.
 import { describe, expect, it } from 'vitest';
 import { hasMoneyWord } from '../src/rules/outgoing.ts';
-import { ADDRESS_PROBLEM, formatDay, LANGS, MULTI_LINE, PARTS, placeholders, render, renderOpening, slotName, TEXT, type TemplateKey } from '../src/chat/templates.ts';
+import { ADDRESS_PROBLEM, formatDay, LANGS, MULTI_LINE, PAGE_TEXT, PARTS, placeholders, render, renderOpening, slotName, TEXT, type TemplateKey } from '../src/chat/templates.ts';
 
 const keys = Object.keys(TEXT) as TemplateKey[];
 const MONEY_ALLOWED = new Set(['reply.money', 'reply.money_short']);
@@ -35,9 +35,14 @@ describe('templates', () => {
     for (const k of keys) for (const lang of LANGS) expect(TEXT[k][lang]).not.toContain('(N)');
   });
 
+  it('has every chat page text in all four languages, and the header says "Automated assistant"', () => {
+    for (const row of Object.values(PAGE_TEXT)) for (const lang of LANGS) expect(row[lang].length).toBeGreaterThan(0);
+    for (const lang of LANGS) expect(PAGE_TEXT.assistant[lang]).toContain('Automated assistant');
+  });
+
   it('has money words only in reply.money and reply.money_short', () => {
     for (const k of keys) for (const lang of LANGS) expect(hasMoneyWord(TEXT[k][lang]), `${k} ${lang}`).toBe(MONEY_ALLOWED.has(k));
-    for (const table of [ADDRESS_PROBLEM, PARTS, MULTI_LINE]) {
+    for (const table of [ADDRESS_PROBLEM, PARTS, MULTI_LINE, PAGE_TEXT]) {
       for (const row of Object.values(table)) for (const lang of LANGS) expect(hasMoneyWord(row[lang])).toBe(false);
     }
   });
