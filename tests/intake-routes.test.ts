@@ -1,8 +1,9 @@
 // Sections 9.3 and 9.5 over HTTP: the TMS webhook and the demo page, with the whole app as
 // server.ts builds it. PGlite and the fake TMS; the checks look at the fake TMS and the database.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runClockFrom, useRealClock } from '../src/clock.ts';
 import { loadConfig } from '../src/config.ts';
+import { log } from '../src/log.ts';
 import type { Db } from '../src/db/client.ts';
 import { buildServer, createServices } from '../src/server.ts';
 import { FakeTms } from './fake-tms.ts';
@@ -31,9 +32,19 @@ let db: Db;
 let fake: FakeTms;
 let app: ReturnType<typeof buildServer>;
 let services: ReturnType<typeof createServices>;
+// Runs after the TMS made a sandbox NDR and before its answer reaches the app.
+let afterSandboxNdr: ((awb: string) => Promise<void>) | null = null;
+
+const tmsFetch: typeof fetch = async (input, init) => {
+  const res = await fake.fetch(input as string, init);
+  if (afterSandboxNdr && init?.method === 'POST' && String(input).endsWith('/v1/sandbox/ndr')) {
+    await afterSandboxNdr(((await res.clone().json()) as { awb: string }).awb);
+  }
+  return res;
+};
 
 async function makeApp(env: Record<string, string> = {}) {
-  services = createServices({ config: loadConfig({ ...ENV, ...env }), db, tmsFetch: fake.fetch, instanceId: 'intake' });
+  services = createServices({ config: loadConfig({ ...ENV, ...env }), db, tmsFetch, instanceId: 'intake' });
   app = buildServer(services);
   await services.ready();
 }
@@ -46,6 +57,8 @@ beforeEach(async () => {
   await makeApp();
 });
 afterEach(async () => {
+  afterSandboxNdr = null;
+  vi.restoreAllMocks();
   services.stop();
   await app.close();
   useRealClock();
@@ -81,6 +94,18 @@ describe('POST /api/webhooks/tms/{secret}', () => {
     expect(chat).toMatchObject({ source: 'live', state: 'opening_sent' });
   });
 
+  it('logs only the field names of the payload, never the values', async () => {
+    const info = vi.spyOn(log, 'info');
+    const ndr = fake.addNdr(OWN_KEY, { brand: 'Wakefit' });
+    await hook(SECRET, { event: 'ndr.created', data: { awb: ndr.awb, customer: { name: 'Meena Iyer', phone: '9876543210' }, items: [{ sku: 'X1' }] } });
+    await services.sync.whenIdle();
+
+    const call = info.mock.calls.find(([event]) => event === 'webhook_received');
+    expect(call?.[1]).toEqual({ fields: ['data', 'data.awb', 'data.customer', 'data.customer.name', 'data.customer.phone', 'data.items', 'event'] });
+    const logged = JSON.stringify(info.mock.calls);
+    for (const value of [ndr.awb, 'Meena', '9876543210', 'X1', 'ndr.created']) expect(logged).not.toContain(value);
+  });
+
   it('the same webhook twice makes one conversation', async () => {
     const ndr = fake.addNdr(OWN_KEY, { brand: 'Wakefit' });
     await Promise.all([hook(SECRET, { awb: ndr.awb }), hook(SECRET, { awb: ndr.awb })]);
@@ -107,6 +132,38 @@ describe('POST /api/demo/conversations', () => {
     expect(page.json()).toMatchObject({ brand: 'Wakefit', language: 'ta', can_write: true });
     const [ndr] = await db<{ source: string; reason_code: string }>`select source, reason_code from ndrs`;
     expect(ndr).toEqual({ source: 'demo', reason_code: 'ADDRESS_ISSUE' });
+  });
+
+  const chatOf = async (awb: string) => {
+    const chats = await chatsFor(awb);
+    expect(chats).toHaveLength(1);
+    const openings = await db<{ n: number }>`select count(*)::int as n from messages where conversation_id = ${chats[0]!.id} and sender = 'agent'`;
+    expect(openings[0]!.n).toBe(1);
+    return chats[0]!;
+  };
+
+  it('the webhook for the demo NDR is done before the demo gets its answer: one chat, one opening message', async () => {
+    afterSandboxNdr = async (awb) => {
+      await hook(SECRET, { awb });
+      await services.sync.whenIdle();
+    };
+    const res = await demo({ reason_code: 'COD_NOT_READY', language: 'en', customer_name: 'Test Customer' });
+    expect(res.statusCode).toBe(201);
+    const chat = await chatOf(res.json().awb);
+    expect(res.json().console_url).toBe(`/ops/conversations/${chat.id}`);
+  });
+
+  it('the webhook for the demo NDR arrives at the same moment as the answer: one chat, one opening message', async () => {
+    let webhook: Promise<unknown> = Promise.resolve();
+    afterSandboxNdr = async (awb) => {
+      webhook = hook(SECRET, { awb });
+    };
+    const res = await demo({ reason_code: 'ADDRESS_ISSUE', language: 'hi', customer_name: 'Test Customer' });
+    await webhook;
+    await services.sync.whenIdle();
+    expect(res.statusCode).toBe(201);
+    const chat = await chatOf(res.json().awb);
+    expect(res.json().console_url).toBe(`/ops/conversations/${chat.id}`);
   });
 
   it('language may be left out; the TMS gets null', async () => {
@@ -150,6 +207,25 @@ describe('POST /api/demo/conversations', () => {
     expect(sandboxCalls()).toHaveLength(20);
     expect((await demo({ reason_code: 'COD_NOT_READY', customer_name: 'T' }, '10.0.0.2')).statusCode).toBe(201);
   }, 30_000);
+
+  it('at most 150 a day in all; the next day it works again', async () => {
+    // Our own TMS limit of 28 calls in 61 s would hold these back; this test is about the demo limit.
+    services.stop();
+    await app.close();
+    await makeApp({ TMS_WINDOW_MAX: '1000', TMS_POLL_SHARE: '1000' });
+    for (let i = 0; i < 150; i++) {
+      const res = await demo({ reason_code: 'COD_NOT_READY', customer_name: 'T' }, `10.1.${Math.floor(i / 20)}.${i % 20}`);
+      expect(res.statusCode).toBe(201);
+    }
+    const over = await demo({ reason_code: 'COD_NOT_READY', customer_name: 'T' }, '10.9.9.9');
+    expect(over.statusCode).toBe(429);
+    expect(over.json().error.code).toBe('too_many_requests');
+    expect(sandboxCalls()).toHaveLength(150);
+
+    runClockFrom('2026-12-25T00:01:00+05:30');
+    expect((await demo({ reason_code: 'COD_NOT_READY', customer_name: 'T' }, '10.9.9.9')).statusCode).toBe(201);
+    expect(sandboxCalls()).toHaveLength(151);
+  }, 120_000);
 
   it('is 404 when DEMO_PAGE_ENABLED is false', async () => {
     services.stop();

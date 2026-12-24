@@ -60,16 +60,18 @@ function handTimers() {
   return t;
 }
 
-type Ingest = (tenantId: string, ndr: Ndr, source: 'poll' | 'webhook' | 'demo') => ReturnType<typeof ingestNdr>;
+type Ingest = (tenantId: string, ndr: Ndr, source: 'poll' | 'webhook' | 'demo', firstImport?: boolean) => ReturnType<typeof ingestNdr>;
+type Starts = Pick<typeof w.engine, 'startConversation'>;
 
 // One app's sync, as a new process would build it: it knows only what is in the database.
-async function makeSync(o: { maxAutoOpen?: number; ingest?: (real: Ingest) => Ingest; db?: Db; timers?: ReturnType<typeof handTimers> } = {}) {
+async function makeSync(o: { maxAutoOpen?: number; ingest?: (real: Ingest) => Ingest; db?: Db; timers?: ReturnType<typeof handTimers>; engine?: Starts } = {}) {
   const db = o.db ?? w.db;
   const tms = createTmsClient({ baseUrl: w.fake.baseUrl, timeoutMs: 300, fetch: w.fake.fetch });
   const tenant: TmsTenant = { apiKey: KEY, limiter: new Limiter({ max: 10_000, windowMs: 61_000, pollShare: 10_000 }) };
-  const real: Ingest = (tenantId, ndr, source) => ingestNdr(db, { hashPhone, pilotBrands: ['boAt', 'Wakefit'] }, tenantId, ndr, source);
+  const real: Ingest = (tenantId, ndr, source, firstImport) =>
+    ingestNdr(db, { hashPhone, pilotBrands: ['boAt', 'Wakefit'] }, tenantId, ndr, source, firstImport);
   const sync = createSync({
-    db, tms, ingest: o.ingest ? o.ingest(real) : real, engine: w.engine,
+    db, tms, ingest: o.ingest ? o.ingest(real) : real, engine: o.engine ?? w.engine,
     maxAutoOpen: o.maxAutoOpen ?? 60, intervalMs: 10 * MIN, startDelayMs: 90_000,
     ...(o.timers ? { timers: o.timers } : {}),
   });
@@ -108,9 +110,9 @@ describe('first import (section 3.1)', () => {
     const ndrs = addMany(2000, { brand: 'Zen Home' });
     const firstOfPage18 = ndrs[17 * 50]!.ndr_id;
     const crashing = await makeSync({
-      ingest: (real) => async (tenantId, ndr, source) => {
+      ingest: (real) => async (tenantId, ndr, source, firstImport) => {
         if (ndr.ndr_id === firstOfPage18) throw new Error('the app stopped');
-        return real(tenantId, ndr, source);
+        return real(tenantId, ndr, source, firstImport);
       },
     });
     await expect(crashing.firstImport()).rejects.toThrow('the app stopped');
@@ -161,9 +163,9 @@ describe('the 10-minute poll (section 3.1)', () => {
     const fresh = addMany(60, { brand: 'Zen Home' });
     const order: string[] = [];
     const watched = await makeSync({
-      ingest: (real) => async (tenantId, ndr, source) => {
+      ingest: (real) => async (tenantId, ndr, source, firstImport) => {
         order.push(ndr.ndr_id);
-        return real(tenantId, ndr, source);
+        return real(tenantId, ndr, source, firstImport);
       },
     });
     const before = listCalls().length;
@@ -201,10 +203,10 @@ describe('the 10-minute poll (section 3.1)', () => {
     const fresh = addMany(60, { brand: 'Zen Home' });
     let saved = 0;
     const crashing = await makeSync({
-      ingest: (real) => async (tenantId, ndr, source) => {
+      ingest: (real) => async (tenantId, ndr, source, firstImport) => {
         if (saved === 30) throw new Error('the app stopped');
         saved++;
-        return real(tenantId, ndr, source);
+        return real(tenantId, ndr, source, firstImport);
       },
     });
     await expect(crashing.poll()).rejects.toThrow('the app stopped');
@@ -343,5 +345,94 @@ describe('webhook hint (section 9.3)', () => {
     await sync.whenIdle();
     expect(await chatsFor(ndr.awb)).toHaveLength(1);
     expect(Number((await w.db<{ n: number }>`select count(*)::int as n from ndrs where ndr_id = ${ndr.ndr_id}`)[0]!.n)).toBe(1);
+  });
+});
+
+// The app stops after an NDR is saved and before its first message: startConversation throws once.
+function stopsOnStart(n: number): Starts {
+  let calls = 0;
+  return {
+    startConversation: async (o) => {
+      if (++calls === n) throw new Error('the app stopped');
+      return w.engine.startConversation(o);
+    },
+  };
+}
+
+// Fires the start timer and waits for its work.
+async function firstTick(sync: Awaited<ReturnType<typeof makeSync>>, timers: ReturnType<typeof handTimers>) {
+  sync.start();
+  const fn = timers.fn!;
+  timers.fn = null;
+  fn();
+  await sync.whenIdle();
+  sync.stop();
+}
+
+const liveChats = async () =>
+  Number((await w.db<{ n: number }>`select count(*)::int as n from conversations where source = 'live'`)[0]!.n);
+
+describe('saved NDRs with no first message', () => {
+  it('the app stops between saving an NDR and its first message during the first import: the next start contacts it, within MAX_AUTO_OPEN', async () => {
+    const ndrs = addMany(5, { brand: 'boAt' });
+    const crashing = await makeSync({ maxAutoOpen: 3, engine: stopsOnStart(2) });
+    await expect(crashing.firstImport()).rejects.toThrow('the app stopped');
+    expect(await ndrCount()).toBe(2);
+    expect(await chatsFor(ndrs[1]!.awb)).toHaveLength(0);
+
+    const timers = handTimers();
+    await firstTick(await makeSync({ maxAutoOpen: 3, timers }), timers);
+
+    expect(await chatsFor(ndrs[1]!.awb)).toHaveLength(1);
+    expect(await ndrCount()).toBe(5);
+    // NDRs 1, 2 and 3 have chats; 4 and 5 wait for MAX_AUTO_OPEN.
+    expect(await liveChats()).toBe(3);
+    for (const n of ndrs.slice(3)) expect(await chatsFor(n.awb)).toHaveLength(0);
+  });
+
+  it('the app stops between saving a new NDR of a later poll and its first message: the next start contacts it with no limit', async () => {
+    addMany(3, { brand: 'boAt' });
+    await (await makeSync({ maxAutoOpen: 3 })).firstImport();
+    const fresh = w.fake.addNdr(KEY, { brand: 'Wakefit' });
+    await expect((await makeSync({ maxAutoOpen: 3, engine: stopsOnStart(1) })).poll()).rejects.toThrow('the app stopped');
+    expect(await chatsFor(fresh.awb)).toHaveLength(0);
+
+    const timers = handTimers();
+    await firstTick(await makeSync({ maxAutoOpen: 3, timers }), timers);
+    expect(await chatsFor(fresh.awb)).toHaveLength(1);
+    expect(await liveChats()).toBe(4);
+  });
+
+  it('at start, an NDR the TMS closed in the meantime is not contacted, and is saved as closed', async () => {
+    addMany(1, { brand: 'boAt' });
+    await (await makeSync()).firstImport();
+    const fresh = w.fake.addNdr(KEY, { brand: 'Wakefit' });
+    await expect((await makeSync({ engine: stopsOnStart(1) })).poll()).rejects.toThrow('the app stopped');
+    w.fake.closeNdr(KEY, fresh.awb);
+
+    const timers = handTimers();
+    await firstTick(await makeSync({ timers }), timers);
+    expect(await chatsFor(fresh.awb)).toHaveLength(0);
+    const [n] = await w.db<{ tms_status: string }>`select tms_status from ndrs where ndr_id = ${fresh.ndr_id}`;
+    expect(n!.tms_status).toBe('closed');
+  });
+
+  it('the 6-hour full read contacts a first-import NDR once a chat closes, never one that had a chat, and none the TMS closed', async () => {
+    const ndrs = addMany(6, { brand: 'boAt' });
+    const sync = await makeSync({ maxAutoOpen: 3 });
+    await sync.firstImport();
+    expect(await liveChats()).toBe(3);
+
+    const [done] = await chatsFor(ndrs[0]!.awb);
+    await w.db`update conversations set state = 'resolved', next_action = null, next_action_at = null where id = ${done!.id}`;
+    w.fake.closeNdr(KEY, ndrs[0]!.awb);
+    w.fake.closeNdr(KEY, ndrs[3]!.awb);
+    await sync.fullRead();
+
+    expect(await chatsFor(ndrs[0]!.awb)).toHaveLength(1);
+    expect(await chatsFor(ndrs[3]!.awb)).toHaveLength(0);
+    expect(await chatsFor(ndrs[4]!.awb)).toHaveLength(1);
+    expect(await chatsFor(ndrs[5]!.awb)).toHaveLength(0);
+    expect(await liveChats()).toBe(4);
   });
 });

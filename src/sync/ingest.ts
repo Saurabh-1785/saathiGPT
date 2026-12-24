@@ -26,6 +26,8 @@ export async function ingestNdr(
   tenantId: string,
   ndr: Ndr,
   source: 'poll' | 'webhook' | 'eval' | 'demo',
+  // Saved by the first import, so MAX_AUTO_OPEN counts for it (section 3.1, step 4).
+  firstImport = false,
 ): Promise<Ingested> {
   return db.begin(async (tx) => {
     const key = await q.upsertBrandByName(tx, {
@@ -52,7 +54,7 @@ export async function ingestNdr(
     const reason = REASONS.has(ndr.reason_code) ? ndr.reason_code : 'OTHER';
     const newId = await q.insertNdr(tx, {
       tenantId, shipmentId, ndrId: ndr.ndr_id, reasonCode: reason, courierRemark: ndr.courier_remark ?? null,
-      attemptNo: ndr.attempt_no ?? 1, attemptedAt: new Date(ndr.attempted_at), tmsStatus: ndr.status === 'closed' ? 'closed' : 'open', source,
+      attemptNo: ndr.attempt_no ?? 1, attemptedAt: new Date(ndr.attempted_at), tmsStatus: ndr.status === 'closed' ? 'closed' : 'open', source, firstImport,
     });
     if (!newId) return { shipmentId, ndrId: (await q.findNdrId(tx, tenantId, ndr.ndr_id))!, isNew: false };
     await q.insertEvent(tx, {

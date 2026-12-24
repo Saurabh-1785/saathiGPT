@@ -1,7 +1,7 @@
 // Address and pincode detector (section 7.3) and local address parser (section 7.4).
 // The detector runs on every customer message before any LLM call. It would rather flag too much:
 // a false alarm only means the local reader handles the message.
-import { normalize, word } from './words.ts';
+import { CITY_NAMES, normalize, word } from './words.ts';
 
 export type ParsedAddress = { line1?: string; landmark?: string; pincode?: string; badPincode?: string };
 
@@ -29,7 +29,11 @@ const UNIT = new RegExp(
     `(?<![\\p{L}\\p{M}])(?:${LETTERS})\\s?-?\\s?\\d{1,4}(?!\\d)(?!\\s*(?:बजे|baje|மணி))`,
   'iu',
 );
-const CITY = /\b(?:mumbai|delhi|bengaluru|bangalore|jaipur|pune|coimbatore|lucknow|hyderabad|chennai|patna|kolkata|gurgaon|gurugram|noida)\b|मुंबई|दिल्ली|बेंगलुरु|जयपुर|पुणे|लखनऊ|हैदराबाद|चेन्नई|पटना|कोलकाता|गुड़गांव|नोएडा|மும்பை|டெல்லி|பெங்களூரு|சென்னை|கோயம்புத்தூர்|ஹைதராபாத்/iu;
+const CITY = new RegExp(
+  `\\b(?:${CITY_NAMES.flatMap((c) => [c.en, ...(c.also ?? [])]).join('|')})\\b|` +
+    CITY_NAMES.flatMap((c) => [c.hi, c.ta]).filter(Boolean).join('|'),
+  'iu',
+);
 const PLACE = /\b(?:ward|park|bazaar|bazar|market|office|complex|residency|heights|villa|nilaya|bhavan|bhawan|hostel|pg|ganj|pur)\b/i;
 // "Send it to X", unless X is me, home, my home, my house, the door, or a number.
 const SEND_ELSEWHERE = /\b(?:deliver|send|ship|bhej\w*)\b.{0,25}\b(?:to|at)\s+(?!(?:me|home|my home|my house|us|the door|same|night|noon|\d))/i;

@@ -2,6 +2,8 @@
 // The body is only a hint (src/sync/webhook.ts): the NDR itself is always fetched from the TMS.
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
+import { log } from '../log.ts';
+import { fieldNames } from '../sync/webhook.ts';
 import { ApiError } from './errors.ts';
 
 export type WebhookDeps = {
@@ -18,6 +20,7 @@ export function webhookRoutes(app: FastifyInstance, d: WebhookDeps): void {
   app.post('/api/webhooks/tms/:secret', async (req) => {
     const { secret } = req.params as { secret: string };
     if (!timingSafeEqual(digest(secret), expected)) throw new ApiError(404, 'not_found', 'Not found.');
+    log.info('webhook_received', { fields: fieldNames(req.body) });
     d.onHint(req.body);
     return { ok: true };
   });

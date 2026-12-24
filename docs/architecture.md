@@ -51,3 +51,11 @@ A seq is noted after its message is saved; a check that is behind asks the datab
 
 **24 December. One NDR at a time in the sync.** The webhook, the poll and the demo page pass each NDR id through one in-memory queue, so they never race on the same NDR; the demo page reuses a chat the webhook already started.
 The opt-out gate of section 3.1 makes no conversation row at all, so the shipment shows in "Not contacted".
+
+**24 December. A saved NDR with no first message is not lost.** The first job after a start, and the 6-hour full read, contact every open NDR with no chat that passes the gates; `ndrs.first_import` (migration 0003) marks the ones MAX_AUTO_OPEN still limits.
+At start each one is read from the TMS first, and in the full read it must be in the list just read; an NDR the TMS closed is saved as closed and never contacted.
+
+**24 December. City names in Hindi and Tamil.** `{city}` in a Hindi or Tamil text uses the address detector's own city list (`CITY_NAMES` in `src/read/words.ts`), and English for a city it does not know.
+The TMS bodies keep the TMS city in English.
+
+**24 December. The eval report.** `npm run eval` replaces `docs/eval-report.md` only after a full run, with the model and LLM_MODEL=off on every set including the pack; any other run is saved in `eval/results/`.

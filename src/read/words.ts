@@ -151,3 +151,28 @@ export const DELIVERY_VERB = /deliver|send|come|bring|bhej|aa ?jao|aa jaiye|aana
 
 // Words that mark Hinglish in a message written in Roman letters.
 export const HINGLISH = word('hai|hain|nahi|nahin|kal|parso|aaj|karo|kar|bhej\\w*|haan|haa|ji|mera|meri|tha|thi|chahiye|wapas|subah|shaam|dopahar|bhai|kya|ke|ko|mein|se|aur|toh|accha|theek');
+
+// The cities the address detector knows, with the Hindi and Tamil names it looks for. The chat
+// shows a TMS city in that script when it is here, and in English otherwise; the TMS keeps English.
+export const CITY_NAMES: { en: string; also?: string[]; hi?: string; ta?: string }[] = [
+  { en: 'Mumbai', hi: 'मुंबई', ta: 'மும்பை' },
+  { en: 'Delhi', hi: 'दिल्ली', ta: 'டெல்லி' },
+  { en: 'Bengaluru', also: ['Bangalore'], hi: 'बेंगलुरु', ta: 'பெங்களூரு' },
+  { en: 'Jaipur', hi: 'जयपुर' },
+  { en: 'Pune', hi: 'पुणे' },
+  { en: 'Coimbatore', ta: 'கோயம்புத்தூர்' },
+  { en: 'Lucknow', hi: 'लखनऊ' },
+  { en: 'Hyderabad', hi: 'हैदराबाद', ta: 'ஹைதராபாத்' },
+  { en: 'Chennai', hi: 'चेन्नई', ta: 'சென்னை' },
+  { en: 'Patna', hi: 'पटना' },
+  { en: 'Kolkata', hi: 'कोलकाता' },
+  { en: 'Gurugram', also: ['Gurgaon'], hi: 'गुड़गांव' },
+  { en: 'Noida', hi: 'नोएडा' },
+];
+
+// The city in Hindi or Tamil script, or the TMS name when the detector does not know it.
+export function cityIn(city: string, lang: 'hi' | 'ta'): string {
+  const key = city.trim().toLowerCase();
+  const found = CITY_NAMES.find((c) => [c.en, ...(c.also ?? [])].some((n) => n.toLowerCase() === key));
+  return found?.[lang] ?? city;
+}

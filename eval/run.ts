@@ -7,8 +7,9 @@
 // printed to the console only, because the pack samples hold names and addresses.
 import { execSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { addDays, istDate, now } from '../src/clock.ts';
 import { LANGS, render } from '../src/chat/templates.ts';
 import { costInr, createLlmClient, memoryCache, type AnswerCache, type CachedReply, type LlmAnswer, type LlmClient, type Prices } from '../src/llm/client.ts';
@@ -377,6 +378,14 @@ function comparison(results: Result[]): string[] {
   ];
 }
 
+// docs/eval-report.md holds the full comparison, so only a full run may replace it: the model and
+// LLM_MODEL=off, on every set including the pack. Any other run is saved in eval/results/.
+export function reportPath(o: { model: string; bothModes: boolean; allSets: boolean; at: Date }): string {
+  if (o.bothModes && o.allSets) return 'docs/eval-report.md';
+  const ist = new Date(o.at.getTime() + 330 * 60_000).toISOString();
+  return `eval/results/${ist.slice(0, 10)}-${ist.slice(11, 13)}${ist.slice(14, 16)}-${o.model}.md`;
+}
+
 async function main(): Promise<void> {
   const model = process.env.LLM_MODEL ?? 'off';
   const asked = process.argv.slice(2).filter((a): a is Set => (SETS as string[]).includes(a));
@@ -441,9 +450,10 @@ async function main(): Promise<void> {
     ...modes.flatMap(([mode]) => sectionsFor(mode)),
     ...costSection(results, cache.paidBefore, model),
   ];
-  mkdirSync('docs', { recursive: true });
-  writeFileSync('docs/eval-report.md', `${report.join('\n')}\n`);
-  process.stdout.write('Report written to docs/eval-report.md\n');
+  const path = reportPath({ model, bothModes: modes.length === 2, allSets: asked.length === 0 && pack.length > 0, at: now() });
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${report.join('\n')}\n`);
+  process.stdout.write(`Report written to ${path}\n`);
 }
 
-await main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

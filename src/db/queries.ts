@@ -87,12 +87,13 @@ export async function insertNdr(
   n: {
     tenantId: string; shipmentId: string; ndrId: string; reasonCode: string; courierRemark?: string | null;
     attemptNo?: number; attemptedAt: Date; tmsStatus?: 'open' | 'closed'; source: 'poll' | 'webhook' | 'eval' | 'demo';
+    firstImport?: boolean;
   },
 ): Promise<string | null> {
   const [row] = await db<{ id: string }>`
-    insert into ndrs (tenant_id, shipment_id, ndr_id, reason_code, courier_remark, attempt_no, attempted_at, tms_status, source)
+    insert into ndrs (tenant_id, shipment_id, ndr_id, reason_code, courier_remark, attempt_no, attempted_at, tms_status, source, first_import)
     values (${n.tenantId}, ${n.shipmentId}, ${n.ndrId}, ${n.reasonCode}, ${n.courierRemark ?? null}, ${n.attemptNo ?? 1},
-      ${n.attemptedAt}, ${n.tmsStatus ?? 'open'}, ${n.source})
+      ${n.attemptedAt}, ${n.tmsStatus ?? 'open'}, ${n.source}, ${n.firstImport ?? false})
     on conflict (tenant_id, ndr_id) do nothing
     returning id`;
   return row?.id ?? null;
@@ -752,6 +753,31 @@ export async function contactGate(db: Db, o: { tenantId: string; shipmentId: str
     from shipments s join brands b on b.key = s.brand_key
     where s.id = ${o.shipmentId}`;
   return row!;
+}
+
+// Open NDRs of a tenant that never had a chat and whose brand and customer allow one: the app stopped
+// between saving the NDR and its first message, or MAX_AUTO_OPEN held a first-import NDR back.
+// NDRs of later polls come first, then first-import ones, oldest first.
+export async function uncontactedNdrs(db: Db, tenantId: string) {
+  return db<{ id: string; tms_ndr_id: string; shipment_id: string; awb: string; first_import: boolean }>`
+    select n.id, n.ndr_id as tms_ndr_id, n.shipment_id, s.awb, n.first_import
+    from ndrs n join shipments s on s.id = n.shipment_id join brands b on b.key = s.brand_key
+    where n.tenant_id = ${tenantId} and n.tms_status = 'open' and b.auto_contact
+      and not exists (select 1 from conversations c where c.ndr_id = n.id)
+      and not exists (select 1 from opt_outs o where o.tenant_id = s.tenant_id and o.phone_hash = s.phone_hash)
+    order by n.first_import, n.first_seen_at, n.ndr_id`;
+}
+
+// Chats this tenant opened by itself that are still going (MAX_AUTO_OPEN).
+export async function liveOpenCount(db: Db, tenantId: string): Promise<number> {
+  const [row] = await db<{ n: number }>`
+    select count(*)::int as n from conversations
+    where tenant_id = ${tenantId} and source = 'live' and state not in ('resolved', 'closed', 'opted_out')`;
+  return row!.n;
+}
+
+export async function markNdrClosed(db: Db, ndrId: string): Promise<void> {
+  await db`update ndrs set tms_status = 'closed' where id = ${ndrId}`;
 }
 
 export async function liveConversationForNdr(db: Db, ndrId: string): Promise<string | undefined> {

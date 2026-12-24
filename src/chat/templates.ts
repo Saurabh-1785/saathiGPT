@@ -1,6 +1,7 @@
 // Every text a customer sees comes from here (rule 4). The texts are in template-text.ts.
 import { addDays } from '../clock.ts';
 import type { Slot } from '../rules/dates.ts';
+import { cityIn } from '../read/words.ts';
 import { cleanFilledValue } from '../rules/outgoing.ts';
 import { ADDRESS_PROBLEM, MULTI_LINE, PAGE_TEXT, PARTS, TEXT } from './template-text.ts';
 
@@ -33,17 +34,19 @@ function dropEmptyLandmark(text: string, vars: Vars): string {
   return text.replace(/,\s*(?:near )?\{landmark\}(?: ke paas| के पास| அருகில்)?/u, '');
 }
 
-function fill(text: string, vars: Vars): string {
+// In Hindi and Tamil, {city} is written in that script when the address detector knows it.
+function fill(text: string, vars: Vars, lang: Lang): string {
   return text.replace(/\{([a-z0-9_]+)\}/g, (_m, name: string) => {
-    const value = vars[name];
+    let value = vars[name];
     if (value === undefined) throw new Error(`template variable {${name}} is missing`);
+    if (name === 'city' && (lang === 'hi' || lang === 'ta')) value = cityIn(value, lang);
     return FILLED.has(name) ? cleanFilledValue(value) : value;
   });
 }
 
 export function render(key: TemplateKey, lang: Lang, vars: Vars = {}, tone: Tone = 'friendly'): string {
   // {lines} puts each action on its own line; no spaces around the line breaks.
-  return fill(dropEmptyLandmark(greet(TEXT[key][lang], lang, tone), vars), vars).replace(/ *\n */g, '\n');
+  return fill(dropEmptyLandmark(greet(TEXT[key][lang], lang, tone), vars), vars, lang).replace(/ *\n */g, '\n');
 }
 
 const sentencesOf = (text: string) => text.split(/(?<=[.।?])\s+/u);
@@ -68,7 +71,7 @@ export function renderOpening(
 }
 
 export function renderLine(line: keyof typeof MULTI_LINE, lang: Lang, vars: Vars): string {
-  return fill(dropEmptyLandmark(MULTI_LINE[line][lang], vars), vars);
+  return fill(dropEmptyLandmark(MULTI_LINE[line][lang], vars), vars, lang);
 }
 
 export function partsText(parts: (keyof typeof PARTS)[], lang: Lang): string {

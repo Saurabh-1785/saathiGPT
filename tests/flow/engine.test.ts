@@ -485,3 +485,16 @@ describe('8.1 a new request while a confirmation is open replaces it', () => {
     expect(await c.say('cancel it but bring it tomorrow morning')).toEqual([render('ask.after_no', 'en')]);
   });
 });
+
+describe('the city in Hindi and Tamil texts', () => {
+  it('a Tamil address is read back with சென்னை, and the TMS still gets Chennai', async () => {
+    const c = await w.chat({ reason: 'ADDRESS_ISSUE', city: 'Chennai', language: 'ta', remark: 'Landmark needed' });
+    const [reply] = await c.say('கதவு எண் 14/7, இரண்டாவது குறுக்குத் தெரு, ராஜா அண்ணாமலைபுரம், மெரினா கடற்கரைக்கு அருகில், 600028');
+    expect(reply).toContain('சென்னை 600028');
+    expect(reply).not.toContain('Chennai');
+    const proposal = await c.proposal();
+    expect(proposal!.actions[0]!.body.city).toBe('Chennai');
+    await c.say('ஆம்');
+    expect(c.tms().address.city).toBe('Chennai');
+  });
+});

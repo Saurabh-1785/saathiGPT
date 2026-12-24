@@ -8,6 +8,8 @@
 //   NDRs oldest first. If the app stops while saving, the unsaved ones are the newest, so the next
 //   poll still finds them before it reaches a page it fully knows.
 // - The ids of saved NDRs are kept in memory: a poll that finds nothing new sends no query (rule 9).
+// - A saved NDR with no chat is not lost: the first job after a start and the 6-hour full read
+//   contact every open one that passes the gates, within MAX_AUTO_OPEN for first-import NDRs.
 import type { Engine } from '../chat/engine.ts';
 import { now } from '../clock.ts';
 import type { Db } from '../db/client.ts';
@@ -34,7 +36,7 @@ const realTimers: Timers = {
 export type SyncDeps = {
   db: Db;
   tms: TmsClient;
-  ingest: (tenantId: string, ndr: Ndr, source: 'poll' | 'webhook' | 'demo') => Promise<Ingested>;
+  ingest: (tenantId: string, ndr: Ndr, source: 'poll' | 'webhook' | 'demo', firstImport?: boolean) => Promise<Ingested>;
   engine: Pick<Engine, 'startConversation'>;
   maxAutoOpen: number;
   intervalMs: number;
@@ -60,6 +62,7 @@ export function createSync(d: SyncDeps) {
   let running: Promise<void> | null = null;
   let handle: unknown = null;
   let stopped = true;
+  let recoverFirst = false;
 
   function me(): { tenantId: string; tenant: TmsTenant } {
     if (!own) throw new Error('sync is not loaded');
@@ -99,7 +102,8 @@ export function createSync(d: SyncDeps) {
     await oneAtATime(ndr.ndr_id, async () => {
       if (known.has(ndr.ndr_id)) return;
       const { tenantId } = me();
-      const ids = await d.ingest(tenantId, ndr, source);
+      // Only the first import passes a limit.
+      const ids = await d.ingest(tenantId, ndr, source, maxOpen !== null);
       known.add(ndr.ndr_id);
       if (!ids.isNew || ndr.status === 'closed') return;
       const gate = { tenantId, shipmentId: ids.shipmentId, ndrId: ids.ndrId };
@@ -146,7 +150,7 @@ export function createSync(d: SyncDeps) {
     await saveAll(pages.flat(), null);
   }
 
-  // The safety net: every page, from the first.
+  // The safety net: every page, from the first, then every open NDR still without a chat.
   async function fullRead(): Promise<void> {
     const rows: Ndr[] = [];
     await d.tms.listOpenNdrs(me().tenant, 1, async (page, data) => {
@@ -155,6 +159,37 @@ export function createSync(d: SyncDeps) {
     }, POLL);
     lastFullAt = now().getTime();
     await saveAll(rows, null);
+    await recover(new Set(rows.map((n) => n.ndr_id)));
+  }
+
+  // Is this saved NDR still open in the TMS? From the list just read, or else one read per NDR.
+  async function stillOpen(n: { tms_ndr_id: string; awb: string }, openNow?: Set<string>): Promise<boolean> {
+    if (openNow) return openNow.has(n.tms_ndr_id);
+    const ndr = await d.tms.findNdr(me().tenant, n.awb, POLL);
+    return ndr !== null && ndr.ndr_id === n.tms_ndr_id && ndr.status !== 'closed';
+  }
+
+  // Saved NDRs with no chat that pass the gates now (section 3.1, step 4). First-import NDRs only
+  // fill the places MAX_AUTO_OPEN leaves free; an NDR the TMS closed is saved as closed.
+  async function recover(openNow?: Set<string>): Promise<void> {
+    const { tenantId } = me();
+    const waiting = await q.uncontactedNdrs(d.db, tenantId);
+    if (waiting.length === 0) return;
+    let free = d.maxAutoOpen - (await q.liveOpenCount(d.db, tenantId));
+    for (const n of waiting) {
+      if (n.first_import && free <= 0) break;
+      if (!(await stillOpen(n, openNow))) {
+        await q.markNdrClosed(d.db, n.id);
+        continue;
+      }
+      const started = await oneAtATime(n.tms_ndr_id, async () => {
+        const gate = { tenantId, shipmentId: n.shipment_id, ndrId: n.id };
+        if (!(await mayContact(d.db, gate, n.first_import ? d.maxAutoOpen : null))) return false;
+        await d.engine.startConversation({ ...gate, source: 'live' });
+        return true;
+      });
+      if (started) free--;
+    }
   }
 
   // One sync job at a time; a second asks to share the one running.
@@ -167,7 +202,11 @@ export function createSync(d: SyncDeps) {
     return track(running);
   }
 
-  function nextJob(): Promise<void> {
+  async function nextJob(): Promise<void> {
+    if (recoverFirst) {
+      recoverFirst = false;
+      await recover().catch((error: unknown) => log.error('sync_recover_failed', { error }));
+    }
     if (!importDone) return firstImport();
     if (now().getTime() - lastFullAt >= FULL_READ_EVERY_MS) return fullRead();
     return poll();
@@ -200,10 +239,12 @@ export function createSync(d: SyncDeps) {
     firstImport,
     poll,
     fullRead,
+    recover,
 
     start(): void {
       if (!pollsEnabled) return;
       stopped = false;
+      recoverFirst = true;
       lastFullAt = now().getTime();
       schedule(d.startDelayMs);
     },

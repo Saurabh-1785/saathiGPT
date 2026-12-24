@@ -15,11 +15,13 @@ export type LogFields = {
   first_db_ms?: number;
   port?: number;
   count?: number;
+  // Field names only, never values: the shape of an unknown webhook payload (sandbox check 12).
+  fields?: string[];
 };
 
 const ALLOWED = new Set<string>([
   'req_id', 'route', 'conversation_id', 'awb', 'status', 'duration_ms',
-  'code', 'error', 'startup_ms', 'first_db_ms', 'port', 'count',
+  'code', 'error', 'startup_ms', 'first_db_ms', 'port', 'count', 'fields',
 ]);
 
 const EMAIL = /[\w.+-]+@[\w-]+(\.[\w-]+)+/g;
@@ -40,6 +42,7 @@ function clean(fields: LogFields): Record<string, unknown> {
   for (const [k, v] of Object.entries(fields)) {
     if (!ALLOWED.has(k) || v === undefined) continue;
     if (k === 'error') out.error = errorText(v);
+    else if (k === 'fields') out.fields = (v as string[]).slice(0, 50).map((f) => maskText(String(f)).slice(0, 60));
     else if (typeof v === 'string' && k !== 'awb') out[k] = maskText(v);
     else out[k] = v;
   }

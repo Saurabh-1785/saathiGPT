@@ -1,7 +1,7 @@
 // Section 6 and 8.6: all keys in all languages, the same variables, and no money promises.
 import { describe, expect, it } from 'vitest';
 import { hasMoneyWord } from '../src/rules/outgoing.ts';
-import { ADDRESS_PROBLEM, formatDay, LANGS, MULTI_LINE, PAGE_TEXT, PARTS, placeholders, render, renderOpening, slotName, TEXT, type TemplateKey } from '../src/chat/templates.ts';
+import { ADDRESS_PROBLEM, formatDay, LANGS, MULTI_LINE, PAGE_TEXT, PARTS, placeholders, render, renderLine, renderOpening, slotName, TEXT, type TemplateKey } from '../src/chat/templates.ts';
 
 const keys = Object.keys(TEXT) as TemplateKey[];
 const MONEY_ALLOWED = new Set(['reply.money', 'reply.money_short']);
@@ -38,6 +38,22 @@ describe('templates', () => {
   it('has every chat page text in all four languages, and the header says "Automated assistant"', () => {
     for (const row of Object.values(PAGE_TEXT)) for (const lang of LANGS) expect(row[lang].length).toBeGreaterThan(0);
     for (const lang of LANGS) expect(PAGE_TEXT.assistant[lang]).toContain('Automated assistant');
+  });
+
+  it('shows the city in Hindi or Tamil script when the address detector knows it, and in English otherwise', () => {
+    const vars = (city: string) => ({ line1: 'Flat 1, Test Road', landmark: 'SBI ATM', city, pincode: '600028' });
+    expect(render('confirm.address', 'ta', vars('Chennai'))).toContain('சென்னை 600028');
+    expect(render('confirm.address', 'ta', vars('Chennai'))).not.toContain('Chennai');
+    expect(render('confirm.address', 'hi', vars('Mumbai'))).toContain('मुंबई 600028');
+    expect(render('confirm.address', 'hi', vars('bangalore'))).toContain('बेंगलुरु 600028');
+    expect(renderLine('address', 'ta', vars('Hyderabad'))).toContain('ஹைதராபாத் 600028');
+    // Not in the detector's list for that script: English.
+    expect(render('confirm.address', 'hi', vars('Coimbatore'))).toContain('Coimbatore 600028');
+    expect(render('confirm.address', 'ta', vars('Pune'))).toContain('Pune 600028');
+    expect(render('confirm.address', 'ta', vars('Ooty'))).toContain('Ooty 600028');
+    // English and Hinglish keep the TMS name.
+    expect(render('confirm.address', 'en', vars('Chennai'))).toContain('Chennai 600028');
+    expect(render('confirm.address', 'hinglish', vars('Mumbai'))).toContain('Mumbai 600028');
   });
 
   it('has money words only in reply.money and reply.money_short', () => {

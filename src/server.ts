@@ -56,8 +56,8 @@ export function createServices(o: { config: Config; db: Db; tmsFetch?: typeof fe
   });
   scheduler.connect({ engine, writes });
   const hashPhone = createPhoneHasher(config.PHONE_HASH_KEY, config.SHARED_TEST_PHONES);
-  const ingest = (tenantId: string, ndr: Parameters<typeof ingestNdr>[3], source: Parameters<typeof ingestNdr>[4]) =>
-    ingestNdr(db, { hashPhone, pilotBrands: config.PILOT_BRANDS }, tenantId, ndr, source);
+  const ingest = (tenantId: string, ndr: Parameters<typeof ingestNdr>[3], source: Parameters<typeof ingestNdr>[4], firstImport?: boolean) =>
+    ingestNdr(db, { hashPhone, pilotBrands: config.PILOT_BRANDS }, tenantId, ndr, source, firstImport);
   const sync = createSync({
     db, tms, ingest, engine,
     maxAutoOpen: config.MAX_AUTO_OPEN,
