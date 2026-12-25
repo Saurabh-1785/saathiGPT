@@ -78,8 +78,6 @@ export const ORDINAL_DATE = /(?<!\d)([1-9]|[12]\d|3[01])(?:st|nd|rd|th)(?![\p{L}
 export const PAST = word('tha|thi|aaya|aya|gaya|gayi|aayi|was|were|did|came|था|थी|थे|आया|गया|आई|வரவில்லை|வந்தார்|இருந்தேன்');
 export const PAST_HINGLISH = word('the');
 export const NOT_HOME = word("nahi rahunga|nahi rahungi|nahi hoon(?:ga|gi)?|ghar pe nahi rah\\w*|not (?:be )?(?:there|home|available)|won't be (?:there|home)|will not be (?:there|home)|नहीं रहूँगा|नहीं रहूंगी|नहीं रहूंगा|இருக்க மாட்டேன்");
-// "kal nahi, parso": a day followed by a no is rejected.
-export const DAY_REJECTED = /^\s*(?:nahi|nahin|no|not|नहीं|இல்லை|வேண்டாம்)(?![\p{L}\p{M}])/iu;
 export const OR_WORD = word('ya|or|या|அல்லது');
 
 // ---------- slots and hours ----------

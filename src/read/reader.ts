@@ -9,6 +9,7 @@
 //      With no LLM, or no answer from it, the local result as it is.
 import type { LlmAnswer, LlmCall } from '../llm/client.ts';
 import type { PromptFacts } from '../llm/prompt.v1.ts';
+import { type Slot, slotFromTime } from '../rules/dates.ts';
 import { detectAddress, type ParsedAddress } from './address.ts';
 import { withoutBotQuestion } from './bot-question.ts';
 import { onlyKnownWords, readLocal } from './local.ts';
@@ -25,6 +26,8 @@ export type Intent =
 
 export type Weekday = 'sunday' | 'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday';
 
+export type Rejected = { day?: ReadResult['day']; slot?: Slot };
+
 // Section 7.6. `any` and `now` days and the `any` slot come only from the local reader.
 export type ReadResult = {
   source: 'code' | 'llm' | 'local';
@@ -34,6 +37,8 @@ export type ReadResult = {
   slot: 'none' | 'morning' | 'afternoon' | 'evening' | 'any';
   hourFrom?: number;
   hourTo?: number;
+  // Days and times the customer said no to ("raat ko mat aana"); both in one entry: that time on that day.
+  rejected?: Rejected[]; // local reader only
   rtoReason: 'none' | 'not_ordered' | 'does_not_want' | 'other';
   address?: ParsedAddress; // local reader only
   altPhone?: string; // local reader only
@@ -98,9 +103,19 @@ export function localEnough(r: ReadResult, text: string): boolean {
   return r.day.type !== 'none' && (r.slot !== 'none' || r.hourFrom !== undefined || r.hourTo !== undefined);
 }
 
+// Sarvam's answer without a day or time the local reader saw refused.
+function withoutRejected(llm: ReadResult, rejected: Rejected[]): ReadResult {
+  const { hourFrom, hourTo, ...rest } = llm;
+  const slot = slotFromTime({ slot: llm.slot, hourFrom, hourTo });
+  const noTime = rejected.some((r) => r.slot && (slot === 'any' || slot === r.slot));
+  const noDay = rejected.some((r) => r.day && (llm.day.type === 'any' || JSON.stringify(r.day) === JSON.stringify(llm.day)));
+  return { ...(noTime ? { ...rest, slot: 'none' as const } : llm), ...(noDay ? { day: { type: 'none' as const } } : {}) };
+}
+
 // Row 6, the four merge rules. Rule 3 (confirm_yes under section 8.1) is already applied to
 // Sarvam's answer in src/llm/schema.ts; rule 4 (no answer) is in readMessage.
-export function mergeReads(local: ReadResult, llm: ReadResult): ReadResult {
+export function mergeReads(local: ReadResult, answer: ReadResult): ReadResult {
+  const llm = local.rejected ? withoutRejected(answer, local.rejected) : answer;
   // Rule 2: already_received counts only when it is Sarvam's only intent.
   const llmIntents = llm.intents.length > 1 ? llm.intents.filter((i) => i !== 'already_received') : llm.intents;
   const known = local.intents.filter((i) => i !== 'unclear');

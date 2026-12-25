@@ -152,6 +152,9 @@ A new line now counts as a comma in the reader; before, it was only a space.
 **25 December. A doubtful address word is asked about, not guessed (section 8.5).** "evening Rose Villa" or "Koramangala come today" can be read two ways, so just before the proposal `addressStep` drops that part and asks for it again. If the customer writes the word again, it is part of the name, so nobody is asked twice about one word.
 Known names such as "Evening Star", "Sunday Market" and "Kal Bhairav" are not asked about; a new name of this kind costs the customer one extra question.
 
+**25 December. A refused time or day is never a wish (section 8.2).** `src/read/negation.ts` takes "raat ko mat aana", "don't come in the evening" and "kal nahi" out of the message before the day and time are read, and `rejected` in the result takes the same time back from the draft, so a "yes, but not at night" books nothing. Sarvam's answer cannot bring it back.
+"kal subah nahi, shaam ko" refuses only that time, so tomorrow stays; "kal subah mat aana" alone gives no day, and the bot asks. "Don't come before 6" is also only refused, not turned into "after 6".
+
 ## Known limits
 
 - **28 TMS calls in 61 seconds per key.** The TMS allows 30 in 60 seconds, and we stay below it. Every start of a chat, booking, pincode check and read-back is one call, and all chats on one key share the 28. Different keys do not share.

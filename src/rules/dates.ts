@@ -74,7 +74,7 @@ export function nextOpenAfter(date: string, slot: Slot, at: Date, closes: SlotCl
 }
 
 // The date the customer means, before checking the window. Null: no day given.
-function askedDate(day: DayAsked, today: string): string | null {
+export function askedDate(day: DayAsked, today: string): string | null {
   switch (day.type) {
     case 'offset':
       return addDays(today, day.offsetDays ?? 0);

@@ -4,7 +4,7 @@ import type { Action, Draft } from '../db/queries.ts';
 import type { ReadResult } from '../read/reader.ts';
 import { addressDoubts } from '../read/clauses.ts';
 import { allowsAction, type Action as BrandAction } from '../rules/brand.ts';
-import { isSlotOpen, nextOpenAfter, planBooking, type Plan, slotFromTime, type Slot, type SlotCloses, validDays } from '../rules/dates.ts';
+import { askedDate, isSlotOpen, nextOpenAfter, planBooking, type Plan, slotFromTime, type Slot, type SlotCloses, validDays } from '../rules/dates.ts';
 import { checkPincode, missingAddressParts, pinFailureAction } from '../rules/pincode.ts';
 import { formatDay, type Lang, partsText, render, renderLine, slotName, type TemplateKey, type Tone, type Vars } from './templates.ts';
 
@@ -66,6 +66,7 @@ export function mergeRead(draft: Draft, r: ReadResult, at: Date, closes: SlotClo
     if (a.unsure) d.unsure_words = [...new Set([...(d.unsure_words ?? []), ...a.unsure])];
   }
 
+  dropRejected(d, r, at);
   const slot = slotFromTime({ slot: r.slot, hourFrom: r.hourFrom, hourTo: r.hourTo });
   const hasDay = r.day.type !== 'none';
   if (hasDay || (slot && slot !== 'unclear') || i.includes('reschedule') || i.includes('wants_delivery')) goals.add('reattempt');
@@ -78,6 +79,20 @@ export function mergeRead(draft: Draft, r: ReadResult, at: Date, closes: SlotClo
   }
   d.goals = ORDER.filter((g) => goals.has(g)).concat(goals.has('rto') ? ['rto'] : []);
   return { draft: d, ...(a?.badPincode ? { badPincode: a.badPincode } : {}) };
+}
+
+// "raat ko mat aana" takes back an evening that is already in the draft, such as the one just offered.
+function dropRejected(d: Draft, r: ReadResult, at: Date): void {
+  for (const no of r.rejected ?? []) {
+    const thatDay = no.day !== undefined && d.date !== undefined && askedDate(no.day, istDate(at)) === d.date;
+    if (no.day && !thatDay) continue;
+    if (no.slot) {
+      if (d.slot === no.slot) delete d.slot;
+    } else {
+      delete d.date;
+      delete d.dayNote;
+    }
+  }
 }
 
 function applyPlan(d: Draft, plan: Plan): void {
