@@ -1,6 +1,6 @@
 # Eval report
 
-Model: sarvam-105b-conversations, and LLM_MODEL=off for comparison. Prompt version: v1. Run on 2026-12-25 (IST), commit 412b87f.
+Model: sarvam-105b-conversations, and LLM_MODEL=off for comparison. Prompt version: v1. Run on 2026-12-25 (IST), commit e6f9916.
 Each case is played through the real engine and write service, with PGlite and a fake TMS, then the fake TMS state is checked.
 
 ## Sarvam against the local reader
@@ -35,7 +35,7 @@ The holdout and unseen set 2 were both used to change the reader on 23 December,
 | FUTURE_DELIVERY_REQUESTED | 7 | 7 | 100.0% |
 
 Reader used per message: code 41.3%, stop 4.0%, local 54.8%, llm 0.0%.
-Time per message: median 10 ms, 95th percentile 22 ms (laptop, fake TMS).
+Time per message: median 17 ms, 95th percentile 54 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -122,7 +122,7 @@ Written after the reader was finished. Used to tune the word lists on 23 Decembe
 | FUTURE_DELIVERY_REQUESTED | 6 | 6 | 100.0% |
 
 Reader used per message: code 50.0%, stop 3.4%, local 46.6%, llm 0.0%.
-Time per message: median 14 ms, 95th percentile 48 ms (laptop, fake TMS).
+Time per message: median 16 ms, 95th percentile 46 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -189,7 +189,7 @@ Given to us after all tuning and never used to change a rule, word or prompt. Fi
 | FUTURE_DELIVERY_REQUESTED | 5 | 5 | 100.0% |
 
 Reader used per message: code 43.4%, stop 5.1%, local 51.5%, llm 0.0%.
-Time per message: median 12 ms, 95th percentile 27 ms (laptop, fake TMS).
+Time per message: median 17 ms, 95th percentile 41 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -264,7 +264,7 @@ The pack holds only 130 different scripts, so this number says little about new 
 | FUTURE_DELIVERY_REQUESTED | 47 | 47 | 100.0% |
 
 Reader used per message: code 41.9%, stop 3.0%, local 55.1%, llm 0.0%.
-Time per message: median 12 ms, 95th percentile 31 ms (laptop, fake TMS).
+Time per message: median 16 ms, 95th percentile 47 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -589,7 +589,7 @@ Time per message: median 12 ms, 95th percentile 31 ms (laptop, fake TMS).
 | FUTURE_DELIVERY_REQUESTED | 7 | 7 | 100.0% |
 
 Reader used per message: code 41.3%, stop 4.0%, local 49.2%, llm 5.6%.
-Time per message: median 23 ms, 95th percentile 48 ms (laptop, fake TMS).
+Time per message: median 13 ms, 95th percentile 32 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -676,7 +676,7 @@ First score with sarvam-105b-conversations and prompt v1, before any word list o
 | FUTURE_DELIVERY_REQUESTED | 6 | 6 | 100.0% |
 
 Reader used per message: code 50.0%, stop 3.4%, local 43.2%, llm 3.4%.
-Time per message: median 15 ms, 95th percentile 37 ms (laptop, fake TMS).
+Time per message: median 13 ms, 95th percentile 27 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -743,7 +743,7 @@ Given to us after all tuning and never used to change a rule, word or prompt. Fi
 | FUTURE_DELIVERY_REQUESTED | 5 | 5 | 100.0% |
 
 Reader used per message: code 43.4%, stop 5.1%, local 46.5%, llm 5.1%.
-Time per message: median 15 ms, 95th percentile 47 ms (laptop, fake TMS).
+Time per message: median 13 ms, 95th percentile 36 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -818,7 +818,7 @@ The pack holds only 130 different scripts, so this number says little about new 
 | FUTURE_DELIVERY_REQUESTED | 47 | 47 | 100.0% |
 
 Reader used per message: code 41.9%, stop 3.0%, local 45.3%, llm 9.8%.
-Time per message: median 14 ms, 95th percentile 42 ms (laptop, fake TMS).
+Time per message: median 10 ms, 95th percentile 19 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
