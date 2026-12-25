@@ -81,7 +81,7 @@ async function oldUnclearWrite(): Promise<string> {
 }
 
 describe('start order (section 16.9)', () => {
-  it('W4: the first request after a start is a test hook call: it is answered without waiting for the timers', async () => {
+  it('W4: the first request after a start is a test hook call: it is answered without waiting for the poll or the timers', async () => {
     await makeServices().services.ready();
     const oldAwb = await oldUnclearWrite();
     // The read-back of the old write is slow.
@@ -95,9 +95,10 @@ describe('start order (section 16.9)', () => {
       }
       return fake.fetch(input, init);
     };
-    const { services, app } = makeServices({ fetch: slow });
+    const { services, app } = makeServices({ fetch: slow, env: { SYNC_ENABLED: 'true' } });
     await services.ready();
     const background = services.background();
+    const polls = () => fake.requests.filter((r) => r.path.startsWith('/v1/ndr?status='));
 
     const ndr = fake.addNdr(OWN_KEY, { brand: 'Wakefit' });
     const t0 = Date.now();
@@ -105,6 +106,9 @@ describe('start order (section 16.9)', () => {
     expect(res.statusCode).toBe(200);
     expect(Date.now() - t0).toBeLessThan(1000);
     expect(readbackDone).toBe(false);
+    // The poll is on, and has not made a call that the customer would wait behind.
+    expect(polls()).toEqual([]);
+    expect(services.sync.status().startedAt).not.toBeNull();
 
     await background;
     expect(readbackDone).toBe(true);

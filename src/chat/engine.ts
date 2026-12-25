@@ -12,7 +12,7 @@ import { THANKS } from '../read/words.ts';
 import type { SlotCloses, Slot } from '../rules/dates.ts';
 import type { OpsUser } from '../session.ts';
 import type { TmsClient, TmsTenant } from '../tms/client.ts';
-import type { RunResult, WriteService } from '../write/service.ts';
+import { DATE_PASSED, type RunResult, type WriteService } from '../write/service.ts';
 import { openingLanguages, replyLanguage } from './language.ts';
 import { openingText } from './opening.ts';
 import { actionText, assertPincode, checkedAction, type OpsAction } from './ops-action.ts';
@@ -209,8 +209,10 @@ export function createEngine(deps: EngineDeps) {
     // Section 6.6: list what worked, then ask about the failed part.
     const donePrefix = done.length ? `${DONE_WORD[t.lang]}\n${done.map((a) => actionLine(a, t.step)).join('\n')}\n` : '';
     const action = actions.find((a) => a.kind === failed.kind)!;
-    if (failed.kind === 'reattempt' && (failed.code === 'BAD_DATE' || failed.code === 'BAD_SLOT')) {
-      const offer = newDateOffer({ date: String(action.body.date), slot: action.body.slot as Slot }, t.step);
+    if (failed.kind === 'reattempt' && ['BAD_DATE', 'BAD_SLOT', DATE_PASSED].includes(failed.code ?? '')) {
+      // Midnight may have passed since the message came.
+      t.step = { ...t.step, at: now() };
+      const offer = newDateOffer({ date: String(action.body.date), slot: action.body.slot as Slot }, t.step, failed.code === DATE_PASSED);
       const confirm: Step = {
         kind: 'confirm', key: offer.key, text: render(offer.key, t.lang, dayAndSlot(t, offer.date, offer.slot)),
         actions: [{ kind: 'reattempt', body: bookingBody(offer.date, offer.slot) }],
@@ -261,7 +263,7 @@ export function createEngine(deps: EngineDeps) {
     t.c.state = 'opted_out';
     t.finished = true;
     timerSet(t.c.id, null);
-    for (const id of writeIds) await writes.runWrites([id], { deadlineAt: t.opts.deadlineAt, priority: 1 });
+    await writes.sendOptOuts(writeIds, { deadlineAt: t.opts.deadlineAt, priority: 1 });
     return sent;
   }
 
@@ -429,7 +431,11 @@ export function createEngine(deps: EngineDeps) {
     // Rows 36 and 37: a closed chat opens again only for a real request.
     if (t.c.state === 'closed' && !hasRequest) return;
     if (t.c.state === 'write_pending') {
-      if (hasRequest) return handoff(t, 'change_after_booking');
+      if (hasRequest) {
+        // Section 5.6: nothing new is sent, and the person who gets the chat sees the new wish.
+        t.c.draft = mergeRead({ ...d, goals: [] }, r, now(), deps.closes).draft;
+        return handoff(t, 'change_after_booking');
+      }
       say(t, 'write.noted', render('write.noted', t.lang));
       return;
     }

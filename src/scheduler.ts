@@ -16,7 +16,10 @@ import type { WriteService } from './write/service.ts';
 export type Timers = { set(fn: () => void, ms: number): unknown; clear(handle: unknown): void };
 
 type Kind = 'timer' | 'write';
-type Item = { kind: Kind; id: string; at: number };
+// Items of one lane run one after the other; lanes do not wait for each other. Each TMS key has its own
+// lane, because its writes may wait for that key's limit. Timers never call the TMS and share one.
+type Item = { kind: Kind; id: string; at: number; lane: string };
+const TIMERS = 'timers';
 
 // setTimeout takes at most about 24.8 days.
 const MAX_WAIT_MS = 2 ** 31 - 1;
@@ -38,12 +41,12 @@ export function createScheduler(o: { db: Db; timers?: Timers; reloadAfterMs?: nu
   let workers: { engine: Engine; writes: WriteService } | null = null;
   let handle: unknown = null;
   let armedFor: number | null = null;
-  let running: Promise<void> | null = null;
+  const running = new Map<string, Promise<void>>();
   let stopped = false;
 
-  function put(kind: Kind, id: string, at: Date | null): void {
+  function put(kind: Kind, id: string, at: Date | null, lane: string): void {
     const key = `${kind}:${id}`;
-    if (at) items.set(key, { kind, id, at: at.getTime() });
+    if (at) items.set(key, { kind, id, at: at.getTime(), lane });
     else items.delete(key);
     arm();
   }
@@ -54,10 +57,11 @@ export function createScheduler(o: { db: Db; timers?: Timers; reloadAfterMs?: nu
     return first;
   }
 
-  // One timer, for the earliest item only.
+  // One timer, for the earliest item only. A lane that is running looks for its next item itself.
   function arm(): void {
-    if (running || stopped) return;
-    const at = next();
+    if (stopped) return;
+    let at: number | null = null;
+    for (const item of items.values()) if (!running.has(item.lane) && (at === null || item.at < at)) at = item.at;
     if (at === armedFor) return;
     if (handle !== null) timers.clear(handle);
     handle = null;
@@ -70,23 +74,27 @@ export function createScheduler(o: { db: Db; timers?: Timers; reloadAfterMs?: nu
     }, Math.min(MAX_WAIT_MS, Math.max(0, at - now().getTime())));
   }
 
-  function earliestDue(): Item | undefined {
+  function earliestDue(lane: string): Item | undefined {
     let first: Item | undefined;
-    for (const item of items.values()) if (item.at <= now().getTime() && (!first || item.at < first.at)) first = item;
+    for (const item of items.values()) if (item.lane === lane && item.at <= now().getTime() && (!first || item.at < first.at)) first = item;
     return first;
   }
 
-  // Every due item, oldest first, one at a time, so a customer request is never kept waiting long.
-  function runDue(): Promise<void> {
-    running ??= runAll().finally(() => {
-      running = null;
-      arm();
-    });
-    return running;
+  // Every due item, oldest first, one at a time per lane, so a customer request is never kept waiting long.
+  async function runDue(): Promise<void> {
+    for (const lane of new Set([...items.values()].filter((i) => i.at <= now().getTime()).map((i) => i.lane))) {
+      if (running.has(lane)) continue;
+      running.set(lane, runLane(lane).finally(() => {
+        running.delete(lane);
+        arm();
+      }));
+    }
+    arm();
+    await Promise.all(running.values());
   }
 
-  async function runAll(): Promise<void> {
-    for (let item = earliestDue(); item && !stopped; item = earliestDue()) {
+  async function runLane(lane: string): Promise<void> {
+    for (let item = earliestDue(lane); item && !stopped; item = earliestDue(lane)) {
       items.delete(`${item.kind}:${item.id}`);
       await runOne(item);
     }
@@ -100,20 +108,19 @@ export function createScheduler(o: { db: Db; timers?: Timers; reloadAfterMs?: nu
       if (result?.settled && result.conversationId) await w.engine.onWritesSettled(result.conversationId);
     } catch (error) {
       log.error('scheduler_item_failed', { code: item.kind, error });
-      if (!items.has(`${item.kind}:${item.id}`)) put(item.kind, item.id, new Date(now().getTime() + RETRY_AFTER_ERROR_MS));
+      if (!items.has(`${item.kind}:${item.id}`)) put(item.kind, item.id, new Date(now().getTime() + RETRY_AFTER_ERROR_MS), item.lane);
     }
   }
 
   async function load(): Promise<void> {
-    for (const t of await q.dueTimers(o.db)) put('timer', t.id, t.at);
-    for (const w of await q.openWrites(o.db)) put('write', w.id, w.at ?? now());
+    for (const t of await q.dueTimers(o.db)) put('timer', t.id, t.at, TIMERS);
+    for (const w of await q.openWrites(o.db)) put('write', w.id, w.at ?? now(), w.tenant_id);
   }
 
-  // Section 16.9, after the database answers: old unclear writes are read back, then every
-  // timer and write is loaded and the overdue ones run, oldest first.
-  async function start(): Promise<void> {
+  // The old unclear writes of one TMS key.
+  async function readBackOld(ids: string[]): Promise<void> {
     const w = workers!;
-    for (const id of await q.oldUnclearWrites(o.db, new Date(now().getTime() - OLD_WRITE_MS))) {
+    for (const id of ids) {
       try {
         const result = await w.writes.retryDue(id, { atStart: true });
         if (result?.settled && result.conversationId) await w.engine.onWritesSettled(result.conversationId);
@@ -121,6 +128,13 @@ export function createScheduler(o: { db: Db; timers?: Timers; reloadAfterMs?: nu
         log.error('old_write_readback_failed', { error });
       }
     }
+  }
+
+  // Section 16.9, after the database answers: old unclear writes are read back, then every
+  // timer and write is loaded and the overdue ones run, oldest first.
+  async function start(): Promise<void> {
+    const old = await q.oldUnclearWrites(o.db, new Date(now().getTime() - OLD_WRITE_MS));
+    await Promise.all([...new Set(old.map((x) => x.tenant_id))].map((tenant) => readBackOld(old.filter((x) => x.tenant_id === tenant).map((x) => x.id))));
     await load();
     await runDue();
     if (reloadAfterMs > 0) {
@@ -132,8 +146,8 @@ export function createScheduler(o: { db: Db; timers?: Timers; reloadAfterMs?: nu
 
   return {
     // The engine and the write service tell the scheduler about every due time they set or clear.
-    timer: (conversationId: string, at: Date | null) => put('timer', conversationId, at),
-    write: (writeId: string, at: Date | null) => put('write', writeId, at),
+    timer: (conversationId: string, at: Date | null) => put('timer', conversationId, at, TIMERS),
+    write: (writeId: string, at: Date | null, tenantId: string) => put('write', writeId, at, tenantId),
     connect: (w: { engine: Engine; writes: WriteService }) => {
       workers = w;
     },

@@ -218,6 +218,7 @@ describe('409 OPTED_OUT', () => {
 
     expect(results).toMatchObject([{ status: 'confirmed', optedOut: true }]);
     expect((await writeRows())[0]).toMatchObject({ confirmed_by: 'readback' });
+    expect(fake.requests.filter((r) => r.method === 'GET')).toHaveLength(1);
     expect(bookings()).toHaveLength(1);
   });
 

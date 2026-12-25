@@ -3,7 +3,7 @@ import { describe as group, expect, it } from 'vitest';
 import { STATES } from '../../src/chat/states.ts';
 import { apiQuery, viewOf, withFilter } from '../../web/src/list-query.ts';
 import type { TimelineEvent, Write } from '../../web/src/ops-api.ts';
-import { answersOf, describe } from '../../web/src/timeline-text.ts';
+import { answersOf, describe, statusOf } from '../../web/src/timeline-text.ts';
 import { NO_DATA, rateText, rupeesText, spanText } from '../../web/src/metrics-text.ts';
 import { leaveQuestion, needsActionHint } from '../../web/src/takeover-text.ts';
 import { ago, changeText, fullTime, STATE } from '../../web/src/words.ts';
@@ -41,6 +41,14 @@ group('timeline', () => {
     expect(answersOf(write({ confirmed_by: 'retry' }), [retry('timeout'), retry('500 server'), retry('x', 'other123')])).toEqual(['timeout', 'HTTP 500', 'HTTP 200']);
     expect(answersOf(write({ status: 'rejected', confirmed_by: null, last_http: 422, last_error: 'BAD_DATE' }), [])).toEqual(['HTTP 422 BAD_DATE']);
     expect(answersOf(write({ status: 'queued', confirmed_by: null }), [])).toEqual([]);
+  });
+
+  it('a booking that was never sent, because its time had passed, is not shown as refused by the TMS', () => {
+    const late = write({ status: 'rejected', attempts: 0, confirmed_by: null, last_error: 'DATE_PASSED' });
+    expect(statusOf(late).label).toBe('Not sent, too late for that time');
+    expect(statusOf(write({ status: 'rejected', last_http: 422, last_error: 'BAD_DATE' })).label).toBe('Refused by the TMS');
+    expect(answersOf(late, [])).toEqual([]);
+    expect(describe(event('tms_write_rejected', { actor: 'worker', data: { code: 'DATE_PASSED' } }))).toEqual({ title: 'Not sent: the booked time had already passed' });
   });
 });
 

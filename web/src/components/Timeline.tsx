@@ -1,8 +1,8 @@
 // The middle column (section 10.4): every event of the shipment, oldest first, in plain words. The first
 // event of a TMS write also shows how that write stands now.
 import type { TimelineEvent, Write } from '../ops-api.ts';
-import { answersOf, describe } from '../timeline-text.ts';
-import { changeText, CONFIRMED_BY, say, WRITE_STATUS } from '../words.ts';
+import { answersOf, describe, statusOf } from '../timeline-text.ts';
+import { changeText, CONFIRMED_BY, say } from '../words.ts';
 import { Ago, StatusLabel } from './ui.tsx';
 
 const DOT = { red: 'bg-red', amber: 'bg-amber', green: 'bg-green', grey: 'bg-grey', plain: 'bg-line' };
@@ -11,7 +11,7 @@ function WriteCard({ write, events }: { write: Write; events: TimelineEvent[] })
   const answers = answersOf(write, events);
   // A person looked in the TMS and did not find it: the TMS never refused it.
   const notFound = events.find((e) => e.write === write.id && e.type === 'tms_write_rejected' && e.actor === 'human');
-  const s = notFound ? { label: `Not in the TMS, checked by ${notFound.by}`, tone: 'grey' as const } : WRITE_STATUS[write.status] ?? { label: write.status, tone: 'plain' as const };
+  const s = notFound ? { label: `Not in the TMS, checked by ${notFound.by}`, tone: 'grey' as const } : statusOf(write);
   return (
     <div className="mt-1.5 rounded-lg border border-line bg-white p-3">
       <p className="font-semibold wrap-anywhere">{changeText(write)}</p>

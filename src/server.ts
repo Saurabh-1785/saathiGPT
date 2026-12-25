@@ -56,12 +56,12 @@ export function createServices(o: { config: Config; db: Db; tmsFetch?: typeof fe
     limits: { max: config.TMS_WINDOW_MAX, windowMs: config.TMS_WINDOW_MS, pollShare: config.TMS_POLL_SHARE },
   });
   const instanceId = o.instanceId ?? `${hostname()}:${randomUUID().slice(0, 8)}`;
+  const closes = { morning: config.SLOT_CLOSE_MORNING, afternoon: config.SLOT_CLOSE_AFTERNOON, evening: config.SLOT_CLOSE_EVENING };
   const scheduler = createScheduler({ db });
   const writes = createWriteService({
-    db, tms, tenantFor: tenants.tenantFor, instanceId, timing: { callTimeoutMs: config.TMS_TIMEOUT_MS }, onDue: scheduler.write,
+    db, tms, tenantFor: tenants.tenantFor, instanceId, timing: { callTimeoutMs: config.TMS_TIMEOUT_MS }, closes, onDue: scheduler.write,
   });
   const llm = llmFromConfig(config);
-  const closes = { morning: config.SLOT_CLOSE_MORNING, afternoon: config.SLOT_CLOSE_AFTERNOON, evening: config.SLOT_CLOSE_EVENING };
   const engine = createEngine({
     db, tms, tenantFor: tenants.tenantFor, writes, llm: llm?.read ?? null,
     closes,

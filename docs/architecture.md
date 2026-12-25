@@ -133,3 +133,15 @@ The chat page's own words moved to `src/chat/page-text.ts`, so customers do not 
 
 **25 December. "Are you a bot?" (section 11.6).** `src/read/bot-question.ts` finds the question right after STOP and cuts it out; the rest is read as if sent alone, and the answer goes in front of the reply, so there is one question. "robot" counts only next to "you" or at the end of a question about "this", because a robot can be the parcel.
 A yes beside it confirms nothing: the confirmation is asked again, because "haan bot ho kya" is not a clear yes (rule 6). In a chat that waits for the team or is closed, the bot stays as quiet as for any other message.
+
+**25 December. A booking is checked again just before it is sent (section 8.2).** If its slot has closed by then, it is not sent: the write is `rejected` with our own code `DATE_PASSED`, and the customer gets `confirm.slot_passed` with the next open slot.
+A booking that may already be in the TMS is still retried with its key, because only that can tell us if it is there.
+
+**25 December. One last try before an opt-out (section 3.6, step 3).** An open write of the shipment is sent once more with its own key and read back, at most 10 s in all (`sendOptOuts`); then the opt-out goes out, whatever came of it.
+The STOP confirmation is saved before that, so nothing else can be sent in between.
+
+**25 December. Each TMS key has its own line in the scheduler.** Due writes of one key run one after the other, but keys do not wait for each other, and reminders have a line of their own.
+Before, a key paused by a 429 held back the retries of every other key.
+
+**25 December. `EVAL_HOOKS_ENABLED` may be missing.** That means off, as section 9.2 says; before, the app did not start.
+It must still be `true` on the live app, and `npm run smoke` finds out if it is not.

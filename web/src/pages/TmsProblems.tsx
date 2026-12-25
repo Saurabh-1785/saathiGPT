@@ -6,7 +6,7 @@ import { Tabs } from '../components/Tabs.tsx';
 import { Ago, Button, Empty, Failed, FIELD, Loading, Pager, Problem, problemText, StatusLabel } from '../components/ui.tsx';
 import { opsApi, type Problem as Row, type ProblemStatus } from '../ops-api.ts';
 import { linkTo, setParam } from '../router.ts';
-import { answerText } from '../timeline-text.ts';
+import { answerText, statusOf } from '../timeline-text.ts';
 import { changeText, clockTime } from '../words.ts';
 
 const TABS: { key: ProblemStatus | ''; label: string }[] = [
@@ -18,7 +18,7 @@ function Status({ w }: { w: Row }) {
   if (w.status === 'needs_human') return <StatusLabel label="Needs checking" tone="red" />;
   if (w.status === 'unknown') return <StatusLabel label="Retrying" tone="amber" {...(w.next_attempt_at ? { note: `Next try at ${clockTime(w.next_attempt_at)}` } : {})} />;
   if (w.checked) return <StatusLabel label="Not in the TMS" tone="grey" note={`Checked by ${w.checked.by}: ${w.checked.note}`} />;
-  return <StatusLabel label="Refused" tone="grey" />;
+  return w.last_error === 'DATE_PASSED' ? <StatusLabel {...statusOf(w)} /> : <StatusLabel label="Refused" tone="grey" />;
 }
 
 function tries(w: Row): string {

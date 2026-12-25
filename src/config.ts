@@ -54,7 +54,8 @@ const schema = z
     ENCRYPTION_KEY: key32,
     PHONE_HASH_KEY: key32,
     SESSION_SECRET: key32,
-    EVAL_HOOKS_ENABLED: bool,
+    // Missing means off: both hooks then answer 404 (section 9.2).
+    EVAL_HOOKS_ENABLED: bool.default(false),
     // Proxies between the visitor and the app: 1 on Northflank (src/routes/client-ip.ts).
     TRUSTED_PROXY_HOPS: z.coerce.number().int().min(1).max(5).default(1),
     // The one phone every sandbox NDR shares (section 3.6). Never a real customer's number.

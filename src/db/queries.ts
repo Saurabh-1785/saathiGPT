@@ -344,15 +344,22 @@ export async function dueTimers(db: Db): Promise<{ id: string; at: Date }[]> {
 }
 
 // Every open write. `at` is null for a write that was never given a time, such as a later step.
-export async function openWrites(db: Db): Promise<{ id: string; at: Date | null }[]> {
-  return db<{ id: string; at: Date | null }>`
-    select id, next_attempt_at as at from tms_writes where status in ('queued','sending','unknown') order by next_attempt_at nulls first`;
+export async function openWrites(db: Db): Promise<{ id: string; tenant_id: string; at: Date | null }[]> {
+  return db<{ id: string; tenant_id: string; at: Date | null }>`
+    select id, tenant_id, next_attempt_at as at from tms_writes where status in ('queued','sending','unknown') order by next_attempt_at nulls first`;
 }
 
 // Writes that may have reached the TMS and were first sent before `before` (section 3.3, after a restart).
-export async function oldUnclearWrites(db: Db, before: Date): Promise<string[]> {
+export async function oldUnclearWrites(db: Db, before: Date): Promise<{ id: string; tenant_id: string }[]> {
+  return db<{ id: string; tenant_id: string }>`
+    select id, tenant_id from tms_writes where status in ('sending','unknown') and first_sent_at < ${before} order by first_sent_at`;
+}
+
+// What the customer accepted for this shipment and the TMS has not settled yet, in the order it is sent.
+export async function unsettledWrites(db: Db, shipmentId: string): Promise<string[]> {
   const rows = await db<{ id: string }>`
-    select id from tms_writes where status in ('sending','unknown') and first_sent_at < ${before} order by first_sent_at`;
+    select id from tms_writes where shipment_id = ${shipmentId} and kind <> 'opt_out' and status in ('queued','sending','unknown')
+    order by created_at, step`;
   return rows.map((r) => r.id);
 }
 

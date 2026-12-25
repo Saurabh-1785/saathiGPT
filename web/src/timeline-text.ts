@@ -1,6 +1,6 @@
 // One timeline event in plain words (section 10.4), and the TMS answers of one write.
 import type { TimelineEvent, Write } from './ops-api.ts';
-import { CLOSED, GOAL, HANDOFF, REASON, say, STATE, type Tone } from './words.ts';
+import { CLOSED, GOAL, HANDOFF, REASON, say, STATE, type Tone, WRITE_STATUS } from './words.ts';
 
 // `quote` is what somebody wrote or was asked.
 export type Line = { title: string; quote?: string; note?: string; tone?: Tone };
@@ -30,6 +30,7 @@ export function answerText(reason: string | null | undefined): string {
   if (!reason) return 'no clear answer';
   const named: Record<string, string> = {
     timeout: 'timeout', network: 'connection lost', refused: 'connection refused', rate_limited: 'HTTP 429, asked to wait', restart: 'the app restarted', key_rejected: 'TMS key refused',
+    DATE_PASSED: 'not sent, too late for that time',
   };
   if (named[reason]) return named[reason];
   const [status, code] = reason.split(' ');
@@ -71,6 +72,7 @@ export function describe(e: TimelineEvent): Line {
         ? { title: `${who} checked: the change is in the TMS`, note: d.note, tone: 'green' }
         : { title: 'The TMS confirmed the change', tone: 'green' };
     case 'tms_write_rejected':
+      if (d.code === 'DATE_PASSED') return { title: 'Not sent: the booked time had already passed' };
       return e.actor === 'human' ? { title: `${who} checked: the change is not in the TMS`, note: d.note } : { title: 'The TMS refused the change', note: answerText(`${d.status} ${d.code}`) };
     case 'tms_write_failed':
       return { title: 'Could not find out if the TMS has the change. A person must check.', tone: 'red' };
@@ -97,11 +99,15 @@ export function describe(e: TimelineEvent): Line {
   }
 }
 
+// How a write stands. A booking whose time passed before it was sent is `rejected` too, by us.
+export const statusOf = (w: Pick<Write, 'status' | 'last_error'>) =>
+  w.status === 'rejected' && w.last_error === 'DATE_PASSED' ? { label: 'Not sent, too late for that time', tone: 'grey' as const } : WRITE_STATUS[w.status] ?? { label: w.status, tone: 'plain' as const };
+
 // What the TMS answered to each try of one write, in order (section 10.4, "HTTP results").
 export function answersOf(write: Write, events: TimelineEvent[]): string[] {
   const mine = events.filter((e) => e.write === write.id);
   const answers = mine.filter((e) => e.type === 'tms_write_retry' && e.data.reason !== 'restart').map((e) => answerText(e.data.reason));
   if (write.confirmed_by === 'response' || write.confirmed_by === 'retry') answers.push('HTTP 200');
-  else if (write.last_error || write.last_http) answers.push(answerText(write.last_http ? `${write.last_http} ${write.last_error ?? ''}`.trim() : write.last_error));
+  else if (write.last_error !== 'DATE_PASSED' && (write.last_error || write.last_http)) answers.push(answerText(write.last_http ? `${write.last_http} ${write.last_error ?? ''}`.trim() : write.last_error));
   return answers;
 }

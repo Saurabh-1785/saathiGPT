@@ -35,7 +35,7 @@ let db: Db;
 let fake: FakeTms;
 let app: ReturnType<typeof buildServer>;
 
-async function makeApp(env: Record<string, string> = {}) {
+async function makeApp(env: Record<string, string | undefined> = {}) {
   const services = createServices({ config: loadConfig({ ...ENV, ...env }), db, tmsFetch: fake.fetch, instanceId: 'hooks' });
   app = buildServer(services);
   await services.ready();
@@ -302,6 +302,22 @@ describe('POST /api/eval/conversations/{id}/messages', () => {
     expect(await say(id, 'tomorrow morning')).toEqual([]);
   });
 
+  it('a second abusive message is answered with an empty list, and the TMS does not change', async () => {
+    await makeApp();
+    const { awb, id } = await opened();
+    expect(await say(id, 'This is the worst company, go to hell')).toHaveLength(1);
+    expect(await say(id, 'idiots')).toEqual([]);
+    expect(fake.shipment(JUDGE_KEY, awb)).toMatchObject({ status: 'NDR', next_attempt: null, opted_out: false });
+    expect(fake.requests.filter((r) => r.method === 'POST')).toEqual([]);
+  });
+
+  it('413 body_too_large over 4 KB, and nothing is saved', async () => {
+    await makeApp();
+    const { id } = await opened();
+    expectError(await send(id, { text: 'a'.repeat(5000) }), 413, 'body_too_large');
+    expect(await db`select 1 from messages where sender = 'customer'`).toHaveLength(0);
+  });
+
   it('a lost TMS response makes one booking, and the reply says it is done', async () => {
     await makeApp();
     const { awb, id } = await opened();
@@ -333,12 +349,18 @@ describe('POST /api/eval/conversations/{id}/messages', () => {
 });
 
 describe('the flag', () => {
-  it('both hooks return 404 when EVAL_HOOKS_ENABLED is false', async () => {
-    await makeApp({ EVAL_HOOKS_ENABLED: 'false' });
+  it.each([['missing', undefined], ['false', 'false']])('S13: both hooks return 404 when EVAL_HOOKS_ENABLED is %s, also for a chat that exists', async (_name, value) => {
+    await makeApp();
     const ndr = fake.addNdr(JUDGE_KEY);
+    const id: string = (await start({ awb: ndr.awb, tms_api_key: JUDGE_KEY })).json().conversation_id;
+    await app.close();
+    const calls = fake.requests.length;
+
+    await makeApp({ EVAL_HOOKS_ENABLED: value });
     expectError(await start({ awb: ndr.awb, tms_api_key: JUDGE_KEY }), 404, 'not_found');
-    expectError(await send('5b0c9a52-7f0f-4c0e-9a51-0f6f5d1c2e11', { text: 'hi' }), 404, 'not_found');
-    expect(fake.requests).toHaveLength(0);
+    expectError(await send(id, { text: 'tomorrow morning' }), 404, 'not_found');
+    expect(fake.requests).toHaveLength(calls);
+    expect(await db`select 1 from messages where sender = 'customer'`).toHaveLength(0);
   });
 });
 

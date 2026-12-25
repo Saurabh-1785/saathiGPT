@@ -3,7 +3,7 @@ import { addDays, istDate, weekday } from '../clock.ts';
 import type { Action, Draft } from '../db/queries.ts';
 import type { ReadResult } from '../read/reader.ts';
 import { allowsAction, type Action as BrandAction } from '../rules/brand.ts';
-import { isSlotOpen, planBooking, type Plan, slotFromTime, type Slot, type SlotCloses, validDays } from '../rules/dates.ts';
+import { isSlotOpen, nextOpenAfter, planBooking, type Plan, slotFromTime, type Slot, type SlotCloses, validDays } from '../rules/dates.ts';
 import { checkPincode, missingAddressParts, pinFailureAction } from '../rules/pincode.ts';
 import { formatDay, type Lang, partsText, render, renderLine, slotName, type TemplateKey, type Tone, type Vars } from './templates.ts';
 
@@ -227,8 +227,10 @@ export function fillWithDefaults(d: Draft, ctx: StepContext): boolean {
   return true;
 }
 
-// After the TMS refused a date (write.date_gone): the next valid day with the same slot.
-export function newDateOffer(rejected: { date: string; slot: Slot }, ctx: StepContext): { key: TemplateKey; date: string; slot: Slot } {
+// After the TMS refused a date (write.date_gone): the next valid day with the same slot. When the slot
+// closed before the booking was sent (`passed`): the next open slot, as section 8.4 says.
+export function newDateOffer(rejected: { date: string; slot: Slot }, ctx: StepContext, passed = false): { key: TemplateKey; date: string; slot: Slot } {
+  if (passed) return { key: 'confirm.slot_passed', ...nextOpenAfter(rejected.date, rejected.slot, ctx.at, ctx.closes) };
   const days = validDays(ctx.at);
   const date = days.find((d) => d > rejected.date && isSlotOpen(d, rejected.slot, ctx.at, ctx.closes)) ?? days.at(-1)!;
   return { key: weekday(rejected.date) === 0 ? 'confirm.sunday' : 'confirm.too_far', date, slot: rejected.slot };

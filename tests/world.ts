@@ -16,7 +16,7 @@ import { FakeTms } from './fake-tms.ts';
 import { testDb } from './pglite.ts';
 
 export const KEY = 'tms_world_key';
-const FAST = { retryWaitsMs: [20, 40, 80, 160], readbackReserveMs: 300, leaseRetryMs: 20, callTimeoutMs: 300, backgroundRunMs: 1500 };
+const FAST = { retryWaitsMs: [20, 40, 80, 160], readbackReserveMs: 300, leaseRetryMs: 20, callTimeoutMs: 300, backgroundRunMs: 1500, lastTryMs: 1000 };
 
 export type ChatOptions = Parameters<FakeTms['addNdr']>[1];
 

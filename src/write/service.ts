@@ -20,6 +20,7 @@ import { maskText } from '../read/mask.ts';
 import type { OpsUser } from '../session.ts';
 import type { TmsClient, TmsTenant } from '../tms/client.ts';
 import type { Priority } from '../tms/limiter.ts';
+import { checkBeforeWrite, DEFAULT_CLOSES, type Slot, type SlotCloses } from '../rules/dates.ts';
 import { compareWithTms } from '../tms/readback.ts';
 import type { Shipment } from '../tms/schemas.ts';
 import { createLocks, type Lease } from './lock.ts';
@@ -35,6 +36,8 @@ export type Timing = {
   backgroundWaitsMs: number[];
   // How long one background run may take, waiting for its turn included.
   backgroundRunMs: number;
+  // How long an open write may hold back the opt-out after a STOP (section 3.6, step 3).
+  lastTryMs: number;
 };
 
 export const DEFAULT_TIMING: Timing = {
@@ -44,6 +47,7 @@ export const DEFAULT_TIMING: Timing = {
   callTimeoutMs: 5000,
   backgroundWaitsMs: [60_000, 120_000, 240_000, 360_000],
   backgroundRunMs: 30_000,
+  lastTryMs: 10_000,
 };
 
 // First background retry after the request gave up (section 5.4). The scheduler does the rest.
@@ -58,8 +62,11 @@ const OLD_WRITE_MS = 15 * 60_000;
 
 // `background`: one try per due time, then the next wait or the final read-back.
 // `readBackOnly`: no send at all, one read-back; for an old write after a restart.
-export type RunContext = { deadlineAt: number; priority: Priority; background?: boolean; readBackOnly?: boolean };
-// `code` is the TMS error code of the last try, such as BAD_DATE, when there was one.
+// `once`: one try, then a read-back; the last try before an opt-out.
+export type RunContext = { deadlineAt: number; priority: Priority; background?: boolean; readBackOnly?: boolean; once?: boolean };
+// Our own code for a booking that was never sent, because its slot had closed by then (section 8.2).
+export const DATE_PASSED = 'DATE_PASSED';
+// `code` is the TMS error code of the last try, such as BAD_DATE, when there was one, or DATE_PASSED.
 export type RunResult = { id: string; kind: q.WriteKind; status: string; optedOut: boolean; code?: string };
 export type AcceptResult =
   | { verdict: 'go'; writes: q.WriteRow[]; repeat: string[] }
@@ -86,11 +93,13 @@ export function createWriteService(deps: {
   tenantFor: (tenantId: string) => Promise<TmsTenant>;
   instanceId: string;
   timing?: Partial<Timing>;
+  closes?: SlotCloses;
   // Tells the scheduler when a write is due next; null when it needs nothing more.
-  onDue?: (writeId: string, at: Date | null) => void;
+  onDue?: (writeId: string, at: Date | null, tenantId: string) => void;
 }) {
   const { db, tms } = deps;
   const timing: Timing = { ...DEFAULT_TIMING, ...deps.timing };
+  const closes = deps.closes ?? DEFAULT_CLOSES;
   const locks = createLocks(db, deps.instanceId, timing.leaseRetryMs);
 
   async function current(id: string, optedOut = false): Promise<RunResult> {
@@ -189,6 +198,22 @@ export function createWriteService(deps: {
     return results;
   }
 
+  // STOP (section 3.6, step 3). The TMS refuses every other write after an opt-out, so a write the customer
+  // already accepted gets one more try with its own key, then a read-back. Then the opt-out goes out,
+  // whatever came of it. An unclear write keeps its background retries.
+  async function sendOptOuts(ids: string[], ctx: RunContext): Promise<void> {
+    await Promise.all(ids.map(async (id) => {
+      const { shipment_id } = (await q.getWrite(db, id))!;
+      try {
+        const open = await q.unsettledWrites(db, shipment_id);
+        await runWrites(open, { ...ctx, once: true, deadlineAt: now().getTime() + timing.lastTryMs });
+      } catch (error) {
+        log.error('last_try_failed', { error });
+      }
+      await runWrites([id], ctx);
+    }));
+  }
+
   async function cancelIfUnsent(id: string): Promise<RunResult> {
     const w = (await q.getWrite(db, id))!;
     if (w.status === 'queued' && w.attempts === 0) {
@@ -217,13 +242,13 @@ export function createWriteService(deps: {
   // Every open write keeps a due time, so the scheduler of any app copy finds it.
   async function scheduleNext(id: string): Promise<void> {
     const w = (await q.getWrite(db, id))!;
-    if (!OPEN.has(w.status)) return deps.onDue?.(id, null);
+    if (!OPEN.has(w.status)) return deps.onDue?.(id, null, w.tenant_id);
     let at = w.next_attempt_at;
     if (!at) {
       at = new Date(now().getTime() + BACKGROUND_FIRST_WAIT_MS);
       await q.setNextAttempt(db, id, at);
     }
-    deps.onDue?.(id, at);
+    deps.onDue?.(id, at, w.tenant_id);
   }
 
   // Called by the scheduler when a write is due (sections 3.3, 5.3 row 8, 5.4).
@@ -235,7 +260,7 @@ export function createWriteService(deps: {
       const w = await q.getWrite(db, id);
       if (!w) return null;
       if (OPEN.has(w.status)) {
-        deps.onDue?.(id, w.next_attempt_at);
+        deps.onDue?.(id, w.next_attempt_at, w.tenant_id);
         return null;
       }
       return { conversationId: w.conversation_id, settled: await allFinal(w) };
@@ -250,7 +275,7 @@ export function createWriteService(deps: {
     if (earlier.some((s) => s.status !== 'confirmed')) {
       // The earlier step runs this one when it is confirmed.
       await q.setNextAttempt(db, id, null);
-      deps.onDue?.(id, null);
+      deps.onDue?.(id, null, w.tenant_id);
       return null;
     }
 
@@ -258,7 +283,7 @@ export function createWriteService(deps: {
       // A copy may still be waiting for the answer. Its lease says so; an opt-out has none.
       if (w.kind !== 'opt_out' && !(await q.leaseExpired(db, w.shipment_id))) {
         await q.setNextAttempt(db, id, new Date(t + SENDING_CHECK_MS));
-        deps.onDue?.(id, new Date(t + SENDING_CHECK_MS));
+        deps.onDue?.(id, new Date(t + SENDING_CHECK_MS), w.tenant_id);
         return null;
       }
       if (await q.sendingToUnknown(db, id)) {
@@ -293,7 +318,9 @@ export function createWriteService(deps: {
 
     const readbackBy = ctx.deadlineAt - timing.readbackReserveMs;
     const sendBy = readbackBy - timing.callTimeoutMs;
-    let unclear = w.status === 'unknown';
+    // `sending` here means that a copy stopped before it saved an answer.
+    let unclear = w.status === 'unknown' || w.status === 'sending';
+    let tooLate = false;
     let optedOut = false;
     let attempts = w.attempts;
     let lastProblem: string | null = null;
@@ -311,6 +338,10 @@ export function createWriteService(deps: {
         nextAttemptAt: r.nextAttemptAt ?? (OPEN.has(r.status) ? new Date(now().getTime() + BACKGROUND_FIRST_WAIT_MS) : null),
       });
     const beforeSend = async () => {
+      // Section 8.2: the slot may have closed since the customer was asked, or while the call waited for its
+      // turn. A booking that may already be in the TMS is still asked for again, with its own key.
+      tooLate = w.kind === 'reattempt' && !unclear && !checkBeforeWrite(String(w.body.date), w.body.slot as Slot, now(), closes);
+      if (tooLate) return false;
       if (lease && !(await locks.renew(lease))) return false;
       await q.markWriteSending(db, id, lease?.fence ?? null, new Date(now().getTime() + SENDING_CHECK_MS));
       attempts++;
@@ -372,9 +403,9 @@ export function createWriteService(deps: {
       return rb.match ? confirm(rb.shipment!, 'readback') : giveUp('old_write_not_in_tms');
     }
 
-    // In the background each due time is one try; inside a request, up to 4 retries.
+    // In the background each due time is one try, and so is the last one before an opt-out; inside a request, up to 4 retries.
     let unclearThisRun = false;
-    const lastTry = ctx.background ? 0 : timing.retryWaitsMs.length;
+    const lastTry = ctx.background || ctx.once ? 0 : timing.retryWaitsMs.length;
     tries: for (let tryNo = 0; tryNo <= lastTry; tryNo++) {
       if (tryNo > 0) {
         const wait = jitter(timing.retryWaitsMs[tryNo - 1]!);
@@ -421,6 +452,11 @@ export function createWriteService(deps: {
           continue;
 
         case 'not_sent':
+          if (tooLate) {
+            await save({ status: 'rejected', lastError: DATE_PASSED });
+            await event('tms_write_rejected', 'worker', { code: DATE_PASSED });
+            return { id, kind: w.kind, status: 'rejected', optedOut, code: DATE_PASSED };
+          }
           if (res.reason === 'lease_lost') return current(id, optedOut);
           if (res.reason === 'deadline') break tries;
           // 429 or refused: the TMS did not act on it, so this try does not count.
@@ -456,7 +492,7 @@ export function createWriteService(deps: {
       const rb = await readBack();
       return rb.match ? confirm(rb.shipment!, 'readback') : giveUp('retries_used_up');
     }
-    if (now().getTime() <= readbackBy) {
+    if (now().getTime() <= (ctx.once ? ctx.deadlineAt : readbackBy)) {
       const rb = await readBack();
       if (rb.match) return confirm(rb.shipment!, 'readback');
     }
@@ -465,7 +501,7 @@ export function createWriteService(deps: {
     return current(id, optedOut);
   }
 
-  return { acceptYes, acceptFromPerson, settleByHand, runWrites, runWrite, retryDue };
+  return { acceptYes, acceptFromPerson, settleByHand, runWrites, runWrite, sendOptOuts, retryDue };
 }
 
 export type WriteService = ReturnType<typeof createWriteService>;

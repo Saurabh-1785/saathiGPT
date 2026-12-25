@@ -67,7 +67,7 @@ function openSlots(at: Date, closes: SlotCloses): { date: string; slot: Slot }[]
   return validDays(at).flatMap((date) => SLOTS.filter((s) => isSlotOpen(date, s, at, closes)).map((slot) => ({ date, slot })));
 }
 
-function nextOpenAfter(date: string, slot: Slot, at: Date, closes: SlotCloses): { date: string; slot: Slot } {
+export function nextOpenAfter(date: string, slot: Slot, at: Date, closes: SlotCloses): { date: string; slot: Slot } {
   const all = openSlots(at, closes);
   const later = all.find((o) => o.date > date || (o.date === date && SLOTS.indexOf(o.slot) > SLOTS.indexOf(slot)));
   return later ?? all.at(-1)!;
