@@ -64,6 +64,9 @@ export function createSync(d: SyncDeps) {
   let handle: unknown = null;
   let stopped = true;
   let recoverFirst = false;
+  // For the console's sync status and its red banner (section 10.1).
+  let startedAt: number | null = null;
+  let lastSuccessAt: number | null = null;
 
   function me(): { tenantId: string; tenant: TmsTenant } {
     if (!own) throw new Error('sync is not loaded');
@@ -196,6 +199,7 @@ export function createSync(d: SyncDeps) {
   // One sync job at a time; a second asks to share the one running.
   function exclusive(work: () => Promise<void>): Promise<void> {
     running ??= work()
+      .then(() => void (lastSuccessAt = now().getTime()))
       .catch((error: unknown) => log.error('sync_failed', { error }))
       .finally(() => {
         running = null;
@@ -247,8 +251,12 @@ export function createSync(d: SyncDeps) {
       stopped = false;
       recoverFirst = true;
       lastFullAt = now().getTime();
+      startedAt = now().getTime();
       schedule(d.startDelayMs);
     },
+
+    // From memory. `startedAt` is null while nothing polls (SYNC_ENABLED=false, or not started yet).
+    status: () => ({ startedAt, lastSuccessAt }),
 
     stop(): void {
       stopped = true;

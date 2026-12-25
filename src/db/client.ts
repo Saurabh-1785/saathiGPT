@@ -31,6 +31,26 @@ function wrap(sql: Postgres, inTransaction: boolean): Db {
   });
 }
 
+// Calls onChange after every statement or transaction that may have changed something, once it is
+// saved. The console's version number goes up from here, so no service can forget it. A statement
+// that starts with `with` or `select` never writes in this app outside a transaction.
+export function watchChanges(db: Db, onChange: () => void): Db {
+  const tag = async <T extends Row = Row>(strings: TemplateStringsArray, ...values: Value[]): Promise<T[]> => {
+    const rows = await db<T>(strings, ...values);
+    if (/^\s*(?:insert|update|delete)\b/i.test(strings[0]!)) onChange();
+    return rows;
+  };
+  return Object.assign(tag, {
+    begin: async <T>(fn: (tx: Db) => Promise<T>): Promise<T> => {
+      const result = await db.begin(fn);
+      onChange();
+      return result;
+    },
+    unsafe: db.unsafe,
+    end: db.end,
+  });
+}
+
 export function connect(url: string): Db {
   const sql = postgres(url, {
     max: 5,

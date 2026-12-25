@@ -1,4 +1,5 @@
-// Typed fetch helpers for the chat and demo pages (sections 9.4 and 9.5). No console code here.
+// The fetch helper of every page, and the chat and demo calls (sections 9.4 and 9.5). The console's
+// calls are in ops-api.ts, so the chat page never loads them.
 
 export type From = 'bot' | 'team' | 'me';
 export type ChatMessage = { seq: number; from: From; text: string; at: string; client_msg_id?: string };
@@ -16,12 +17,12 @@ export class HttpError extends Error {
   }
 }
 
-async function call<T>(method: 'GET' | 'POST', url: string, body?: unknown, timeoutMs = 30_000): Promise<T> {
+export async function call<T>(method: 'GET' | 'POST', url: string, body?: unknown, timeoutMs = 30_000, headers: Record<string, string> = {}): Promise<T> {
   let res: Response;
   try {
     res = await fetch(url, {
       method,
-      headers: body === undefined ? {} : { 'content-type': 'application/json' },
+      headers: { ...headers, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });

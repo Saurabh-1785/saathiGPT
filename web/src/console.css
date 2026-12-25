@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+/* The console's look: ink on cool paper, one blue accent. Red, amber, green and grey are only for the
+   four meanings of section 10.1 (web/src/words.ts), so nothing else on the page may use them. */
+@theme {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Tamil",
+    "Nirmala UI", "Mangal", "Latha", sans-serif;
+  --color-ink: #1e2a4a;
+  --color-soft: #525d7a;
+  --color-line: #dbe1eb;
+  --color-paper: #f2f5f9;
+  --color-accent: #2c52b8;
+  --color-accent-deep: #213f92;
+  --color-accent-soft: #e7edfb;
+  --color-red: #a8201a;
+  --color-red-soft: #fde9e7;
+  --color-amber: #855000;
+  --color-amber-soft: #fdefd3;
+  --color-green: #17653a;
+  --color-green-soft: #dff3e6;
+  --color-grey: #596070;
+  --color-grey-soft: #e9ebf0;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-text-size-adjust: 100%;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+button,
+summary,
+select {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+}
+
+/* Devanagari and Tamil need taller lines, or their vowel signs touch the next line. */
+.msg {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.msg:lang(hi),
+.msg:lang(ta) {
+  line-height: 1.7;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wait {
+    animation: wait 1.6s infinite ease-in-out;
+  }
+}
+@keyframes wait {
+  50% { opacity: 0.35; }
+}

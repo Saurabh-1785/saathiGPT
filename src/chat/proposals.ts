@@ -35,6 +35,15 @@ function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
 
+// What the draft still needs before the bot can ask for a "yes". For the console's draft card.
+export function missingDetails(d: Draft): string[] {
+  const goals = d.goals ?? [];
+  return [
+    ...(goals.includes('address') ? missingAddressParts(d) : []),
+    ...(goals.includes('reattempt') ? (['date', 'slot'] as const).filter((k) => !d[k]) : []),
+  ];
+}
+
 // Merges new details into the draft. A new value replaces an old one; a missing one never erases it.
 export function mergeRead(draft: Draft, r: ReadResult, at: Date, closes: SlotCloses): { draft: Draft; badPincode?: string } {
   const d: Draft = structuredClone(draft);

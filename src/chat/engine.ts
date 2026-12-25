@@ -14,7 +14,7 @@ import type { OpsUser } from '../session.ts';
 import type { TmsClient, TmsTenant } from '../tms/client.ts';
 import type { RunResult, WriteService } from '../write/service.ts';
 import { openingLanguages, replyLanguage } from './language.ts';
-import { actionText, checkedAction, type OpsAction } from './ops-action.ts';
+import { actionText, assertPincode, checkedAction, type OpsAction } from './ops-action.ts';
 import { actionLine, bookingBody, fillWithDefaults, mergeRead, newDateOffer, nextStep, type Step, type StepContext } from './proposals.ts';
 import { heldChat, inProgress, optedOut, Refusal, superseded } from './refusal.ts';
 import { sendBot, type Outgoing } from './send.ts';
@@ -398,7 +398,8 @@ export function createEngine(deps: EngineDeps) {
     if (t.c.state === 'confirming') {
       if (plainYes || sameAsProposal(t, r)) return acceptAndWrite(t);
       if (plainNo) {
-        await q.closeOpenProposal(db, t.c.id, 'declined');
+        const proposalId = await q.closeOpenProposal(db, t.c.id, 'declined');
+        await chatEvent(db, t.c, 'customer_declined', 'customer', { proposal_id: proposalId });
         if (d.dayNote === 'too_far') return handoff(t, 'other');
         move(t, 'collecting');
         t.c.pending_field = 'intent';
@@ -583,14 +584,23 @@ export function createEngine(deps: EngineDeps) {
       if (row!.mode === 'human') {
         await q.closeOpenProposal(tx, t.c.id, 'replaced');
         await followWrites(tx, t.c.id);
-      } else if (row!.state !== 'opted_out') await save(tx, t.c, timer(t.c));
+      } else if (row!.state !== 'opted_out') {
+        if (row!.state !== 'closed' && t.c.state === 'closed') await chatEvent(tx, t.c, 'conversation_closed', 'agent', { reason: t.c.close_reason });
+        if (row!.state === 'closed' && t.c.state !== 'closed') await chatEvent(tx, t.c, 'conversation_reopened', 'customer');
+        await save(tx, t.c, timer(t.c));
+      }
       return sendBot(tx, t.c.id, t.out);
     });
   }
 
   async function save(tx: Db, c: q.ChatContext, next: ReturnType<typeof timer>): Promise<void> {
-    await q.saveConversation(tx, { ...c, ...next });
+    const handedOff = await q.saveConversation(tx, { ...c, ...next });
+    if (handedOff) await chatEvent(tx, c, 'handed_to_ops', 'agent', { reason: c.handoff_reason });
     timerSet(c.id, next.nextActionAt);
+  }
+
+  function chatEvent(on: Db, c: q.ChatContext, type: string, actor: 'agent' | 'customer', data: Record<string, unknown> = {}): Promise<void> {
+    return q.insertEvent(on, { tenantId: c.tenant_id, shipmentId: c.shipment_id, conversationId: c.id, type, actor, data });
   }
 
   function turnFor(c: q.ChatContext): Turn {
@@ -743,6 +753,13 @@ export function createEngine(deps: EngineDeps) {
     return { state };
   }
 
+  // The address form asks this when its pincode field loses focus. Throws a Refusal when it is wrong.
+  async function pincodeCheck(conversationId: string, pincode: string): Promise<void> {
+    const c = await q.chatContext(db, conversationId);
+    if (!c) throw new Refusal('not_found', 'Not found.');
+    await assertPincode(pincode, c.city, stepContext(c, 'en').served);
+  }
+
   // Book, change the address, switch to prepaid or mark RTO. The checks and the row come first; the
   // sending then waits in the chat's queue, so a STOP that arrives meanwhile is handled after it.
   async function opsAction(conversationId: string, user: OpsUser, body: OpsAction, opts: { deadlineAt: number }): Promise<{ write_ids: string[]; status: string }> {
@@ -883,7 +900,7 @@ export function createEngine(deps: EngineDeps) {
 
   return {
     startConversation, startForHook, handleCustomerMessage, onTimer, onWritesSettled,
-    takeOver, handBack, opsAction, closeByOps, settleWrite,
+    takeOver, handBack, opsAction, pincodeCheck, closeByOps, settleWrite,
   };
 }
 

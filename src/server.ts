@@ -13,9 +13,10 @@ import { createEngine } from './chat/engine.ts';
 import { fixClock, istDate } from './clock.ts';
 import { type Config, ConfigError, loadConfig } from './config.ts';
 import { createCipher, createPhoneHasher } from './crypto.ts';
-import { connect, type Db } from './db/client.ts';
+import { connect, type Db, watchChanges } from './db/client.ts';
 import { migrate } from './db/migrate.ts';
 import * as q from './db/queries.ts';
+import { noteChange } from './live.ts';
 import { llmFromConfig } from './llm/client.ts';
 import { log } from './log.ts';
 import { authRoutes } from './routes/auth.ts';
@@ -27,6 +28,7 @@ import { evalRoutes } from './routes/eval.ts';
 import { pageHeaders } from './routes/headers.ts';
 import { healthRoutes } from './routes/health.ts';
 import { opsRoutes } from './routes/ops.ts';
+import { consoleHealth } from './routes/ops-read.ts';
 import { staticRoutes } from './routes/static.ts';
 import { webhookRoutes } from './routes/webhook.ts';
 import { createScheduler } from './scheduler.ts';
@@ -42,7 +44,8 @@ const BODY_LIMIT = 4096;
 
 // Everything the routes use, built once. Tests pass PGlite and the fake TMS.
 export function createServices(o: { config: Config; db: Db; tmsFetch?: typeof fetch; instanceId?: string }) {
-  const { config, db } = o;
+  const { config } = o;
+  const db = watchChanges(o.db, noteChange);
   const tms = createTmsClient({ baseUrl: config.TMS_BASE_URL, timeoutMs: config.TMS_TIMEOUT_MS, ...(o.tmsFetch ? { fetch: o.tmsFetch } : {}) });
   const cipher = createCipher(config.ENCRYPTION_KEY);
   const sessions = createSessions(config.SESSION_SECRET);
@@ -57,9 +60,10 @@ export function createServices(o: { config: Config; db: Db; tmsFetch?: typeof fe
     db, tms, tenantFor: tenants.tenantFor, instanceId, timing: { callTimeoutMs: config.TMS_TIMEOUT_MS }, onDue: scheduler.write,
   });
   const llm = llmFromConfig(config);
+  const closes = { morning: config.SLOT_CLOSE_MORNING, afternoon: config.SLOT_CLOSE_AFTERNOON, evening: config.SLOT_CLOSE_EVENING };
   const engine = createEngine({
     db, tms, tenantFor: tenants.tenantFor, writes, llm: llm?.read ?? null,
-    closes: { morning: config.SLOT_CLOSE_MORNING, afternoon: config.SLOT_CLOSE_AFTERNOON, evening: config.SLOT_CLOSE_EVENING },
+    closes,
     onTimerSet: scheduler.timer,
   });
   scheduler.connect({ engine, writes });
@@ -144,7 +148,8 @@ export function createServices(o: { config: Config; db: Db; tmsFetch?: typeof fe
     auth: { db, sessions, ready },
     ops: {
       db, engine, sync, tms, tenantFor: tenants.tenantFor, cipher, sessions, ready, syncReady,
-      demoTools: config.DEMO_TOOLS_ENABLED, deadlineMs: config.CHAT_DEADLINE_MS,
+      health: () => consoleHealth({ sync: sync.status(), keyRejectedAt: ownTenant().rejectedAt ?? null, llmOff: llm?.status().off ?? null }),
+      closes, demoTools: config.DEMO_TOOLS_ENABLED, deadlineMs: config.CHAT_DEADLINE_MS,
     },
     chat: { db, engine, deadlineMs: config.CHAT_DEADLINE_MS, ready },
     demo: { enabled: config.DEMO_PAGE_ENABLED, db, tms, ownTenant, sync, deadlineMs: config.CHAT_DEADLINE_MS, ready: syncReady },

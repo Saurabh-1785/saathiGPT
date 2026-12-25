@@ -601,19 +601,26 @@ export async function chatContext(db: Db, conversationId: string): Promise<ChatC
 }
 
 // Writes the fields the engine changes. Only the engine calls this (rule: only engine.ts changes state).
+// `handed_off_at` is set when the chat comes to a person and cleared when it leaves. Returns true when
+// this save is a hand-off: a new one, or one for another reason.
 export async function saveConversation(
   db: Db,
   c: Pick<ChatContext, 'id' | 'state' | 'reply_language' | 'pending_field' | 'draft' | 'outcome' | 'close_reason' | 'handoff_reason' | 'unclear_count' | 'resolved_at'> & {
     nextAction: 'remind' | 'handoff' | 'settle' | null;
     nextActionAt: Date | null;
   },
-): Promise<void> {
-  await db`
-    update conversations set state = ${c.state}, reply_language = ${c.reply_language}, pending_field = ${c.pending_field},
+): Promise<boolean> {
+  const [row] = await db<{ handed_off: boolean }>`
+    update conversations c set state = ${c.state}, reply_language = ${c.reply_language}, pending_field = ${c.pending_field},
       draft = ${json(c.draft)}::text::jsonb, outcome = ${c.outcome}, close_reason = ${c.close_reason},
       handoff_reason = ${c.handoff_reason}, unclear_count = ${c.unclear_count}, resolved_at = ${c.resolved_at},
-      next_action = ${c.nextAction}, next_action_at = ${c.nextActionAt}, updated_at = now()
-    where id = ${c.id}`;
+      next_action = ${c.nextAction}, next_action_at = ${c.nextActionAt}, updated_at = now(),
+      handed_off_at = case when ${c.state} <> 'needs_human' then null when old.same then c.handed_off_at else now() end
+    from (select id, state = 'needs_human' and handoff_reason is not distinct from ${c.handoff_reason} as same
+          from conversations where id = ${c.id} for update) old
+    where c.id = old.id
+    returning c.state = 'needs_human' and not old.same as handed_off`;
+  return row?.handed_off ?? false;
 }
 
 export async function noteCustomerMessage(db: Db, conversationId: string): Promise<void> {
@@ -689,8 +696,11 @@ export async function openProposal(db: Db, conversationId: string) {
   return row;
 }
 
-export async function closeOpenProposal(db: Db, conversationId: string, status: 'replaced' | 'declined'): Promise<void> {
-  await db`update proposals set status = ${status}, decided_at = now() where conversation_id = ${conversationId} and status = 'open'`;
+// The id of the closed proposal, or undefined when none was open.
+export async function closeOpenProposal(db: Db, conversationId: string, status: 'replaced' | 'declined'): Promise<string | undefined> {
+  const [row] = await db<{ id: string }>`
+    update proposals set status = ${status}, decided_at = now() where conversation_id = ${conversationId} and status = 'open' returning id`;
+  return row?.id;
 }
 
 // ---------- opt-outs ----------
@@ -948,6 +958,141 @@ export async function newestNdr(db: Db, shipmentId: string) {
     from ndrs n join shipments s on s.id = n.shipment_id
     where n.shipment_id = ${shipmentId} order by n.attempted_at desc, n.first_seen_at desc limit 1`;
   return row;
+}
+
+// ---------- console: reading (section 9.7) ----------
+
+export type OpsListFilter = {
+  needsPerson: boolean;
+  states: string | null; // comma-separated
+  mode: 'agent' | 'human' | null;
+  holder: string | null; // an ops user id
+  reason: string | null;
+  language: string | null;
+  brand: string | null;
+  outcome: string | null; // 'none': no outcome yet
+  source: string | null;
+  awb: string | null; // full or first characters
+  newest: boolean;
+  limit: number;
+  offset: number;
+};
+
+export type OpsListRow = {
+  id: string; awb: string; brand: string; customer_name: string; phone_masked: string | null; reason_code: string; courier_remark: string | null;
+  reply_language: string; state: string; mode: 'agent' | 'human'; holder: string | null; handoff_reason: string | null; close_reason: string | null;
+  outcome: string | null; source: string; waiting_since: Date | null;
+  sender: 'customer' | 'agent' | 'human' | null; body: string | null; message_at: Date | null; message_by: string | null;
+};
+
+// "Needs a person" is every chat the bot is silent in: handed off, or held by a person. It is waiting
+// since the hand-off, until the team answers; then since the customer's next message; and it waits
+// for nobody (null, last in the list) while the team wrote last.
+export async function opsConversations(db: Db, f: OpsListFilter): Promise<{ total: number; rows: OpsListRow[] }> {
+  const rows = await db<OpsListRow & { total: number }>`
+    with chats as (
+      select c.id, s.awb, b.name as brand, s.customer_name, s.phone_masked, n.reason_code, n.courier_remark, c.reply_language,
+        c.state, c.mode, u.name as holder, c.handoff_reason, c.close_reason, c.outcome, c.source,
+        m.sender, m.body, m.created_at as message_at, mu.name as message_by, c.created_at,
+        case
+          when c.state in ('closed', 'opted_out') or (c.mode = 'agent' and c.state <> 'needs_human') then null
+          when c.state = 'needs_human' and not exists (
+            select 1 from messages h where h.conversation_id = c.id and h.sender = 'human' and h.created_at >= c.handed_off_at) then c.handed_off_at
+          when m.sender = 'customer' then c.last_customer_at
+        end as waiting_since
+      from conversations c
+      join shipments s on s.id = c.shipment_id
+      join ndrs n on n.id = c.ndr_id
+      join brands b on b.key = s.brand_key
+      left join ops_users u on u.id = c.assigned_to
+      left join messages m on m.conversation_id = c.id and m.seq = c.last_seq
+      left join ops_users mu on mu.id = m.ops_user_id
+      where (not ${f.needsPerson}::boolean or c.state = 'needs_human' or (c.mode = 'human' and c.state not in ('closed', 'opted_out')))
+        and (${f.states}::text is null or c.state = any (string_to_array(${f.states}::text, ',')))
+        and (${f.mode}::text is null or c.mode = ${f.mode}::text)
+        and (${f.holder}::uuid is null or c.assigned_to = ${f.holder}::uuid)
+        and (${f.reason}::text is null or n.reason_code = ${f.reason}::text)
+        and (${f.language}::text is null or c.reply_language = ${f.language}::text)
+        and (${f.brand}::text is null or s.brand_key = ${f.brand}::text)
+        and (${f.outcome}::text is null or coalesce(c.outcome, 'none') = ${f.outcome}::text)
+        and (${f.source}::text is null or c.source = ${f.source}::text)
+        and (${f.awb}::text is null or starts_with(upper(s.awb), upper(${f.awb}::text)))
+    ), ordered as (
+      select *, row_number() over (order by
+        case when ${f.newest}::boolean then null else waiting_since end nulls last, coalesce(message_at, created_at) desc, id) as place
+      from chats
+    )
+    select t.total, p.* from (select count(*)::int as total from chats) t
+    left join lateral (select * from ordered order by place limit ${f.limit}::int offset ${f.offset}::int) p on true
+    order by p.place`;
+  return { total: rows[0]!.total, rows: rows.filter((r) => r.id !== null) };
+}
+
+export async function needsPersonCount(db: Db): Promise<number> {
+  const [row] = await db<{ n: number }>`
+    select count(*)::int as n from conversations
+    where state = 'needs_human' or (mode = 'human' and state not in ('closed', 'opted_out'))`;
+  return row!.n;
+}
+
+export async function opsConversation(db: Db, conversationId: string) {
+  const [row] = await db<{
+    id: string; state: string; mode: 'agent' | 'human'; assigned_to: string | null; holder: string | null; reply_language: 'en' | 'hinglish' | 'hi' | 'ta';
+    source: string; outcome: string | null; handoff_reason: string | null; close_reason: string | null; draft: Draft; chat_token: string;
+    next_action: 'remind' | 'handoff' | 'settle' | null; next_action_at: Date | null;
+    shipment_id: string; awb: string; customer_name: string; phone_masked: string | null; line1: string; landmark: string | null; city: string; pincode: string;
+    item_name: string | null; cod_amount: number | null; payment_mode: string;
+    brand: string; allowed_actions: string[]; reason_code: string; courier_remark: string | null; attempt_no: number; attempted_at: Date;
+  }>`
+    select c.id, c.state, c.mode, c.assigned_to, u.name as holder, c.reply_language, c.source, c.outcome, c.handoff_reason, c.close_reason,
+      c.draft, c.chat_token, c.next_action, c.next_action_at,
+      s.id as shipment_id, s.awb, s.customer_name, s.phone_masked, s.line1, s.landmark, s.city, s.pincode, s.item_name, s.cod_amount, s.payment_mode,
+      b.name as brand, b.allowed_actions, n.reason_code, n.courier_remark, n.attempt_no::int as attempt_no, n.attempted_at
+    from conversations c join shipments s on s.id = c.shipment_id join ndrs n on n.id = c.ndr_id join brands b on b.key = s.brand_key
+    left join ops_users u on u.id = c.assigned_to
+    where c.id = ${conversationId}`;
+  return row;
+}
+
+export async function opsMessages(db: Db, conversationId: string) {
+  return db<{ seq: number; sender: 'customer' | 'agent' | 'human'; body: string; created_at: Date; by: string | null }>`
+    select m.seq, m.sender, m.body, m.created_at, u.name as by
+    from messages m left join ops_users u on u.id = m.ops_user_id where m.conversation_id = ${conversationId} order by m.seq`;
+}
+
+export async function opsWrites(db: Db, shipmentId: string) {
+  return db<PastRow & { confirmed_by: string | null; last_http: number | null; last_error: string | null; next_attempt_at: Date | null }>`
+    select id, kind, body, status, attempts::int as attempts, confirmed_by, last_http::int as last_http, last_error, next_attempt_at, created_at, finished_at
+    from tms_writes where shipment_id = ${shipmentId} order by created_at, step`;
+}
+type PastRow = { id: string; kind: WriteKind; body: Record<string, unknown>; status: string; attempts: number; created_at: Date; finished_at: Date | null };
+
+// The bot's last question to the customer in this chat, answered, open or replaced.
+export async function lastBotProposal(db: Db, conversationId: string) {
+  const [row] = await db<{ status: string; actions: Action[]; confirm_text: string; created_at: Date }>`
+    select status, actions, confirm_text, created_at from proposals
+    where conversation_id = ${conversationId} and origin = 'agent' order by created_at desc limit 1`;
+  return row;
+}
+
+// The timeline. `text` is the message, or the question the customer answered, that the event is about.
+export async function shipmentTimeline(db: Db, shipmentId: string) {
+  return db<{ id: string; type: string; actor: string; by: string | null; at: Date; data: Record<string, unknown>; write_id: string | null; text: string | null }>`
+    select e.id::text as id, e.type, e.actor, u.name as by, e.created_at as at, e.data, e.write_id, coalesce(m.body, p.confirm_text) as text
+    from shipment_events e
+    left join ops_users u on u.id = e.ops_user_id
+    left join messages m on m.conversation_id = e.conversation_id and m.seq = (e.data->>'seq')::int
+    left join proposals p on p.id = (e.data->>'proposal_id')::uuid
+    where e.shipment_id = ${shipmentId} order by e.id`;
+}
+
+export async function shipmentExists(db: Db, shipmentId: string): Promise<boolean> {
+  return (await db`select 1 from shipments where id = ${shipmentId}`).length > 0;
+}
+
+export async function allBrands(db: Db): Promise<({ key: string; name: string } & BrandSettings)[]> {
+  return db<{ key: string; name: string } & BrandSettings>`
+    select key, name, auto_contact, tone, allowed_actions, languages, remind_after_min, handoff_after_min from brands order by lower(name)`;
 }
 
 // ---------- setup (scripts/seed.ts) ----------

@@ -8,7 +8,6 @@ import { OpsActionBody } from '../chat/ops-action.ts';
 import { sendFromTeam } from '../chat/send.ts';
 import { now } from '../clock.ts';
 import type { Cipher } from '../crypto.ts';
-import type { Db } from '../db/client.ts';
 import * as q from '../db/queries.ts';
 import type { OpsUser, Sessions } from '../session.ts';
 import { phoneToShow } from '../sync/ingest.ts';
@@ -16,17 +15,15 @@ import type { Sync } from '../sync/poll.ts';
 import { type TmsClient, TmsError, type TmsTenant } from '../tms/client.ts';
 import { COOKIE, notSignedIn } from './auth.ts';
 import { ApiError } from './errors.ts';
+import { readingRoutes, type ReadingDeps } from './ops-read.ts';
 
-export type OpsDeps = {
-  db: Db;
+export type OpsDeps = ReadingDeps & {
   engine: Engine;
   sync: Pick<Sync, 'startByHand'>;
   tms: TmsClient;
   tenantFor: (tenantId: string) => Promise<TmsTenant>;
   cipher: Cipher;
   sessions: Sessions;
-  // DEMO_TOOLS_ENABLED
-  demoTools: boolean;
   deadlineMs: number;
   ready: () => Promise<void>;
   // Also knows our own tenant; needed to start a chat.
@@ -59,14 +56,14 @@ const Policy = z.strictObject({
   second_address: rule,
 });
 
-function parsed<T>(schema: z.ZodType<T>, body: unknown): T {
+export function parsed<T>(schema: z.ZodType<T>, body: unknown): T {
   const result = schema.safeParse(body);
   if (result.success) return result.data;
   const fields = [...new Set(result.error.issues.map((i) => i.path.join('.') || 'the body'))].join(', ');
   throw new ApiError(400, 'invalid_request', `Missing or not valid: ${fields}.`);
 }
 
-function idOf(req: FastifyRequest): string {
+export function idOf(req: FastifyRequest): string {
   const { id } = req.params as { id: string };
   if (!UUID.test(id)) throw new ApiError(404, 'not_found', 'Not found.');
   return id;
@@ -87,6 +84,8 @@ export async function opsRoutes(app: FastifyInstance, d: OpsDeps): Promise<void>
     users.set(req, user);
     await d.ready();
   });
+
+  readingRoutes(app, d, userOf);
 
   const adminOnly = async (req: FastifyRequest) => {
     if (userOf(req).role !== 'admin') throw new ApiError(403, 'not_allowed', 'Only an admin can change settings.');

@@ -85,3 +85,21 @@ Fastify 5.12 ignores a plain number for `trustProxy`, so the hop count is a smal
 
 **24 December. Page headers.** Every answer has the Content-Security-Policy and `nosniff` of section 11.7 (`src/routes/headers.ts`): scripts only from our own files, no framing.
 Only `/` and `/ops` may add inline styles, because shadcn/ui dialogs and menus do; scripts are never inline anywhere.
+
+**25 December. The console's version number.** Every committed insert, update or transaction of the app raises one number in memory (`watchChanges` in `src/db/client.ts`), so no service can forget to.
+`GET /api/ops/version` also carries the sync status and the red banners, all from memory; the "needs a person" count is read once per version, so an idle or hidden console sends no query.
+
+**25 December. "Needs a person" is every chat the bot is silent in.** That is `needs_human`, plus any chat a person holds that is not closed or opted out, so a customer can never wait unseen in a chat somebody took over and left.
+Waiting counts from the hand-off (`conversations.handed_off_at`, migration 0005), after a team reply from the customer's next message, and not at all while the team wrote last.
+
+**25 December. Timeline events that were missing.** The engine now also saves `handed_to_ops`, `customer_declined`, `conversation_closed` for abuse and `conversation_reopened` (section 4.5); older chats do not have them.
+`reminder_sent` and the bot's `proposal_made` stay out, because the `message_sent` line with its template key already says the same.
+
+**25 December. One endpoint added to section 9.7.** `GET /api/ops/conversations/{id}/pincode/{pincode}` lets the address form check the pincode when the field loses focus (section 10.4), with the same rules as the action.
+Only the reading endpoints that the list and the chat need exist so far: `version`, `conversations`, `conversations/{id}`, `shipments/{id}/timeline` and `brands`.
+
+**25 December. The console has no component library.** shadcn/ui needs packages that section 2.4 does not list; native controls and Tailwind are enough, and react-query is the only addition to the page.
+The approved replies leave out every `done.*` text, because only a confirmed write may send those (section 11.3).
+
+**25 December. Take over during a write.** Every button that changes the shipment waits while a TMS write is open, but Take over, Hand back and Send stay, because section 3.5, step 5, lets a person step in then.
+`scripts/local-console.ts` starts the app on a local Postgres with the fake TMS and chats in every state, to look at the console.

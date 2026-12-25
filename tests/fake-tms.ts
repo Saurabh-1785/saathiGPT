@@ -79,6 +79,11 @@ export class FakeTms {
     this.tenants.set(key, { shipments: new Map(), ndrs: [], replies: new Map() });
   }
 
+  // The TMS stops accepting this key: 401 from now on.
+  dropTenant(key: string): void {
+    this.tenants.delete(key);
+  }
+
   addNdr(key: string, o: Partial<{ awb: string; brand: string; reason: string; city: string; pincode: string; language: string | null; cod: number; remark: string; name: string; phone: string }> = {}): FakeNdr {
     const t = this.tenant(key)!;
     const n = ++this.counter;

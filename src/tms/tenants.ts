@@ -1,6 +1,7 @@
 // TMS keys and their tenants (section 3.7, step 3). Each key has one limiter for the life of the
 // process, so 28 calls in 61 seconds holds per key, whoever calls. A key is saved as a tenant only
 // after the TMS accepted it, so a wrong key leaves nothing behind.
+import { now } from '../clock.ts';
 import { type Cipher, keyHash } from '../crypto.ts';
 import type { Db } from '../db/client.ts';
 import * as q from '../db/queries.ts';
@@ -43,6 +44,7 @@ export function createTenants(o: { db: Db; cipher: Cipher; limits: { max: number
   function remember(id: string, t: TmsTenant): void {
     t.onKeyRejected = (status) => {
       log.error('tms_key_rejected', { status });
+      t.rejectedAt = now().getTime();
       void q.setTenantKeyStatus(o.db, id, 'rejected').catch(() => {});
     };
     ids.set(id, t);

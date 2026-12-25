@@ -5,6 +5,8 @@
 // A seq only goes up. It may be noted before its transaction commits; a reader then sees it is
 // behind, asks the database, and asks again on the next check until the row is there.
 
+import { now } from './clock.ts';
+
 const MAX_CHATS = 20_000;
 const lastSeqs = new Map<string, number>();
 // Who writes in the chat now, for the page's header. The engine notes it at every takeover, hand-back
@@ -33,4 +35,17 @@ export function noteWriter(conversationId: string, writer: Writer): void {
 
 export function lastWriter(conversationId: string): Writer | undefined {
   return writers.get(conversationId);
+}
+
+// The console's version (section 9.7): any change in the database gives a new number, and an open
+// console loads its data again only then. It starts at the time of the start, so a restart is a change too.
+let version = 0;
+
+export function noteChange(): void {
+  version = currentVersion() + 1;
+}
+
+export function currentVersion(): number {
+  version ||= now().getTime();
+  return version;
 }

@@ -18,6 +18,16 @@ export const OpsActionBody = z.discriminatedUnion('kind', [
 ]);
 export type OpsAction = z.input<typeof OpsActionBody>;
 
+// Section 8.5. Also asked by the form when the pincode field loses focus, before anything is sent.
+export async function assertPincode(pincode: string, city: string, served: StepContext['served']): Promise<void> {
+  const wellFormed = /^[1-9]\d{5}$/.test(pincode);
+  const check = checkPincode(pincode, city, wellFormed ? await served(pincode) : false);
+  if (check === 'unchecked') throw new Refusal('tms_unavailable', 'The TMS could not check this pincode. Try again in a minute.');
+  if (check === 'pin.wrong_length') throw new Refusal('invalid_pincode', 'A pincode has 6 digits and does not start with 0.');
+  if (check === 'pin.other_city') throw new Refusal('invalid_pincode', `This pincode is not in ${city}.`);
+  if (check === 'pin.not_served') throw new Refusal('invalid_pincode', 'We do not deliver to this pincode.');
+}
+
 // Throws a Refusal when a rule says no. Nothing is saved or sent here.
 export async function checkedAction(body: OpsAction, c: ChatContext, step: StepContext): Promise<Action> {
   switch (body.kind) {
@@ -27,15 +37,9 @@ export async function checkedAction(body: OpsAction, c: ChatContext, step: StepC
       }
       return { kind: 'reattempt', body: { date: body.date, slot: body.slot, note: body.note || 'Booked by the Dellivery team' } };
 
-    case 'address': {
-      const wellFormed = /^[1-9]\d{5}$/.test(body.pincode);
-      const check = checkPincode(body.pincode, c.city, wellFormed ? await step.served(body.pincode) : false);
-      if (check === 'unchecked') throw new Refusal('tms_unavailable', 'The TMS could not check this pincode. Try again in a minute.');
-      if (check === 'pin.wrong_length') throw new Refusal('invalid_pincode', 'A pincode has 6 digits and does not start with 0.');
-      if (check === 'pin.other_city') throw new Refusal('invalid_pincode', `This pincode is not in ${c.city}.`);
-      if (check === 'pin.not_served') throw new Refusal('invalid_pincode', 'We do not deliver to this pincode.');
+    case 'address':
+      await assertPincode(body.pincode, c.city, step.served);
       return { kind: 'address', body: { line1: body.line1, landmark: body.landmark ?? '', city: c.city, pincode: body.pincode } };
-    }
 
     case 'prepaid':
       if (!allowsAction({ allowedActions: c.allowed_actions as BrandAction[] }, 'prepaid')) {

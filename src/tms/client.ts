@@ -10,6 +10,8 @@ export type TmsTenant = {
   apiKey: string;
   limiter: Limiter;
   onKeyRejected?: (status: number) => void;
+  // The last time the TMS refused this key, for the console's red banner.
+  rejectedAt?: number;
 };
 
 export type CallOptions = {

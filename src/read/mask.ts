@@ -36,6 +36,14 @@ function labeller(label: string) {
   };
 }
 
+// A message as the console shows it (section 10.4): everything as written, only phone numbers masked.
+export function maskPhones(text: string): string {
+  return text.replace(PHONE, (p) => {
+    const d = p.replace(/\D/g, '').slice(-10);
+    return `${d.slice(0, 2)}******${d.slice(-2)}`;
+  });
+}
+
 export function maskText(text: string, customerNames: string[]): MaskedText {
   let s = text.normalize('NFC');
   s = s.replace(LINK, labeller('LINK'));
