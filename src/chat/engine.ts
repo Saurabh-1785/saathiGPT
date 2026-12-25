@@ -6,6 +6,7 @@ import type { Db } from '../db/client.ts';
 import * as q from '../db/queries.ts';
 import { noteSeq, noteWriter } from '../live.ts';
 import { historyLines, lastQuestion, proposalSummary, type PromptFacts } from '../llm/prompt.v1.ts';
+import { addressDoubts } from '../read/clauses.ts';
 import { maskText } from '../read/mask.ts';
 import { readMessage, type LlmReader, type ReadResult } from '../read/reader.ts';
 import { THANKS } from '../read/words.ts';
@@ -315,6 +316,8 @@ export function createEngine(deps: EngineDeps) {
     d.line1 ??= c.ship_line1;
     d.landmark ??= c.ship_landmark ?? '';
     d.pincode ??= c.ship_pincode;
+    // The TMS holds this address already, so its names are not asked about again.
+    d.checked_words = [...(d.checked_words ?? []), ...addressDoubts(c.ship_line1), ...addressDoubts(c.ship_landmark ?? '')];
     return d;
   }
 

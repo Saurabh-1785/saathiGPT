@@ -2,6 +2,7 @@
 import { addDays, istDate, weekday } from '../clock.ts';
 import type { Action, Draft } from '../db/queries.ts';
 import type { ReadResult } from '../read/reader.ts';
+import { addressDoubts } from '../read/clauses.ts';
 import { allowsAction, type Action as BrandAction } from '../rules/brand.ts';
 import { isSlotOpen, nextOpenAfter, planBooking, type Plan, slotFromTime, type Slot, type SlotCloses, validDays } from '../rules/dates.ts';
 import { checkPincode, missingAddressParts, pinFailureAction } from '../rules/pincode.ts';
@@ -62,6 +63,7 @@ export function mergeRead(draft: Draft, r: ReadResult, at: Date, closes: SlotClo
     if (a.line1) d.line1 = a.line1;
     if (a.landmark !== undefined) d.landmark = a.landmark;
     if (a.pincode) d.pincode = a.pincode;
+    if (a.unsure) d.unsure_words = [...new Set([...(d.unsure_words ?? []), ...a.unsure])];
   }
 
   const slot = slotFromTime({ slot: r.slot, hourFrom: r.hourFrom, hourTo: r.hourTo });
@@ -138,6 +140,15 @@ async function addressStep(d: Draft, ctx: StepContext): Promise<Step | undefined
       if (action.action === 'handoff') return { kind: 'handoff', reason: action.reason };
       return { kind: 'ask', key: check, text: render(check, ctx.lang, { pincode, city: ctx.city }), pending: 'pincode' };
     }
+  }
+  // A word that may be left over from a request is never proposed: that part is asked for again, once.
+  // If the customer writes the word again, it belongs to the name.
+  const checked = (d.checked_words ??= []);
+  for (const part of ['line1', 'landmark'] as const) {
+    const doubts = addressDoubts(d[part] ?? '', d.unsure_words).filter((x) => !checked.includes(x));
+    if (doubts.length === 0) continue;
+    checked.push(...doubts);
+    delete d[part];
   }
   const missing = missingAddressParts(d);
   if (missing.length === 0) return undefined;

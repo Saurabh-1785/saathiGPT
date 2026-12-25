@@ -535,6 +535,10 @@ export type Draft = {
   line1?: string;
   landmark?: string;
   pincode?: string;
+  // Words like "evening" in an address part that the customer was already asked about: a name if repeated.
+  checked_words?: string[];
+  // Words the parser could not place (ParsedAddress.unsure).
+  unsure_words?: string[];
   rejected_pincodes?: string[];
   pin_failures?: Record<string, number>;
   rto_reason?: 'not_ordered' | 'does_not_want' | 'other';

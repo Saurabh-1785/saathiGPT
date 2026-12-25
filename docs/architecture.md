@@ -145,3 +145,16 @@ Before, a key paused by a 429 held back the retries of every other key.
 
 **25 December. `EVAL_HOOKS_ENABLED` may be missing.** That means off, as section 9.2 says; before, the app did not start.
 It must still be `true` on the live app, and `npm run smoke` finds out if it is not.
+
+**25 December. A request is never part of the address (section 7.4, step 1).** `src/read/clauses.ts` splits the message at commas, full stops, new lines and the pincode, and takes the words that ask for a delivery, name a day or time, thank, greet or instruct the courier out of the address. Beside an address, only those words are read for a day and time, so "Sunday Market Road" is no Sunday.
+A new line now counts as a comma in the reader; before, it was only a space.
+
+**25 December. A doubtful address word is asked about, not guessed (section 8.5).** "evening Rose Villa" or "Koramangala come today" can be read two ways, so just before the proposal `addressStep` drops that part and asks for it again. If the customer writes the word again, it is part of the name, so nobody is asked twice about one word.
+Known names such as "Evening Star", "Sunday Market" and "Kal Bhairav" are not asked about; a new name of this kind costs the customer one extra question.
+
+## Known limits
+
+- **28 TMS calls in 61 seconds per key.** The TMS allows 30 in 60 seconds, and we stay below it. Every start of a chat, booking, pincode check and read-back is one call, and all chats on one key share the 28. Different keys do not share.
+- **40 chats that start in the same second on one key.** The first 28 start. The other 12 cannot be looked up within their 55 seconds and get 502 `tms_unavailable`; starting them again a minute later works. A "yes" from the 28 finds the limit used up, so those customers first hear "noted, not confirmed yet" and get "booked" within minutes. Nothing is lost or booked twice (test R11 in `docs/test-coverage.md`).
+- **40 customers who say "yes" in the same second on one key.** 28 hear "booked" at once, 12 hear "noted" first and "booked" within minutes.
+- **Address words nobody listed.** A request in words the reader does not know, in a clause of its own, can still end up in the address. The customer sees the address before saying yes.

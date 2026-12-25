@@ -2,6 +2,7 @@
 // Taken from spec/reference/local-reader-prototype.mjs, with the words section 7.8 added.
 
 // Unicode NFC, Devanagari and Tamil digits to 0-9, zero-width characters removed, spaces collapsed.
+// A new line ends a part of the message, so it becomes a comma, except after punctuation or "near".
 export function normalize(text: string): string {
   return text
     .normalize('NFC')
@@ -9,8 +10,9 @@ export function normalize(text: string): string {
     .replace(/[௦-௯]/g, (d) => String(d.charCodeAt(0) - 0xbe6))
     .replace(/[\u200b-\u200d\ufeff]/g, '')
     .replace(/[’‘]/g, "'")
-    .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    .replace(/(?<![,.;:!?।-]|\b(?:near|landmark|opposite|opp|behind|beside|next to))[^\S\n]*(?:[\r\n]\s*)+/giu, ', ')
+    .replace(/\s+/g, ' ');
 }
 
 // A whole word in any script: \b does not work for Hindi or Tamil letters.
