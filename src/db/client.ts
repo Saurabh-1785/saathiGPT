@@ -9,6 +9,8 @@ export type Db = {
   <T extends Row = Row>(strings: TemplateStringsArray, ...values: Value[]): Promise<T[]>;
   // Runs fn in one transaction. Inside a transaction it joins the one already open.
   begin<T>(fn: (tx: Db) => Promise<T>): Promise<T>;
+  // A query kept in its own file, with $1, $2, ... Only metrics.sql, which only reads.
+  query<T extends Row = Row>(text: string, values: Value[]): Promise<T[]>;
   // Raw SQL with no parameters, for migration files only.
   unsafe(text: string): Promise<void>;
   end(): Promise<void>;
@@ -22,6 +24,7 @@ function wrap(sql: Postgres, inTransaction: boolean): Db {
   return Object.assign(tag, {
     begin: <T>(fn: (tx: Db) => Promise<T>): Promise<T> =>
       inTransaction ? fn(wrap(sql, true)) : ((sql as postgres.Sql).begin((tx) => fn(wrap(tx, true))) as Promise<T>),
+    query: async <T extends Row = Row>(text: string, values: Value[]): Promise<T[]> => (await sql.unsafe(text, values as any[])) as unknown as T[],
     unsafe: async (text: string) => {
       await sql.unsafe(text);
     },
@@ -46,6 +49,7 @@ export function watchChanges(db: Db, onChange: () => void): Db {
       onChange();
       return result;
     },
+    query: db.query,
     unsafe: db.unsafe,
     end: db.end,
   });

@@ -103,3 +103,12 @@ The approved replies leave out every `done.*` text, because only a confirmed wri
 
 **25 December. Take over during a write.** Every button that changes the shipment waits while a TMS write is open, but Take over, Hand back and Send stay, because section 3.5, step 5, lets a person step in then.
 `scripts/local-console.ts` starts the app on a local Postgres with the fake TMS and chats in every state, to look at the console.
+
+**25 December. The metrics query.** `src/db/metrics.sql` is the query of section 10.7, unchanged; `npm run build` copies it next to the bundle.
+It returns neither the prepaid and address split nor how writes were confirmed, which 10.7 also asks for, so `metricsSplits` reads those over the same chats. The answer is kept in memory per filter until the version changes.
+
+**25 December. The outcome of a STOP.** `outcome = 'opted_out'` was never saved, so Opt-out % would always be 0; it is now saved at the STOP, but a booking the TMS confirmed before it keeps its own outcome, because the booking stays.
+A chat that starts opted out gets no message, so it has no first message time and does not count as contacted. Migration 0006 brings older chats in line.
+
+**25 December. Settled by a person.** "It is not in the TMS" makes the write `rejected`, the same status as a refusal; the page tells them apart by the timeline event with the person's name.
+`GET /api/ops/writes` holds the whole write id, because settling needs it; the page shows only the last 8 characters.

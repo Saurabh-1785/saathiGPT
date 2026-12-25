@@ -17,6 +17,7 @@ function wrap(runner: Runner, root: PGliteInterface): Db {
   return Object.assign(tag, {
     begin: <T>(fn: (tx: Db) => Promise<T>): Promise<T> =>
       runner === root ? root.transaction((tx) => fn(wrap(tx, root))) : fn(wrap(runner, root)),
+    query: async <T extends Row = Row>(text: string, values: Value[]): Promise<T[]> => (await runner.query<T>(text, values)).rows,
     unsafe: async (text: string) => {
       await runner.exec(text);
     },

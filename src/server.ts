@@ -149,7 +149,8 @@ export function createServices(o: { config: Config; db: Db; tmsFetch?: typeof fe
     ops: {
       db, engine, sync, tms, tenantFor: tenants.tenantFor, cipher, sessions, ready, syncReady,
       health: () => consoleHealth({ sync: sync.status(), keyRejectedAt: ownTenant().rejectedAt ?? null, llmOff: llm?.status().off ?? null }),
-      closes, demoTools: config.DEMO_TOOLS_ENABLED, deadlineMs: config.CHAT_DEADLINE_MS,
+      closes, goLiveAt: new Date(config.GO_LIVE_AT), messagePriceInr: config.WA_MESSAGE_PRICE_INR,
+      demoTools: config.DEMO_TOOLS_ENABLED, deadlineMs: config.CHAT_DEADLINE_MS,
     },
     chat: { db, engine, deadlineMs: config.CHAT_DEADLINE_MS, ready },
     demo: { enabled: config.DEMO_PAGE_ENABLED, db, tms, ownTenant, sync, deadlineMs: config.CHAT_DEADLINE_MS, ready: syncReady },

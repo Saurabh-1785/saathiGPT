@@ -10,13 +10,19 @@ import { linkTo, useAddress } from '../router.ts';
 import { ConversationPage } from './Conversation.tsx';
 import { ListPage } from './List.tsx';
 import { LoginPage } from './Login.tsx';
+import { MetricsPage } from './Metrics.tsx';
+import { ProblemsPage } from './TmsProblems.tsx';
 
 const CHECK_EVERY_MS = 3000;
 // Not reloaded when the version changes.
 const KEEP = new Set<unknown>(['me', 'version', 'brands']);
 
 // The next pages of section 10 add their line here.
-const MENU = [{ label: 'Conversations', to: '/ops', open: (path: string) => path === '/ops' || path.startsWith('/ops/conversations/') }];
+const MENU = [
+  { label: 'Conversations', to: '/ops', open: (path: string) => path === '/ops' || path.startsWith('/ops/conversations/') },
+  { label: 'TMS problems', to: '/ops/tms-problems', open: (path: string) => path === '/ops/tms-problems' },
+  { label: 'Metrics', to: '/ops/metrics', open: (path: string) => path === '/ops/metrics' },
+];
 
 const ALERT: Record<Alert, string> = {
   tms_key_rejected: 'The TMS refuses our key. No change can be sent until the key is fixed.',
@@ -101,14 +107,16 @@ function Shell({ me }: { me: Me }) {
 
   let page: ReactNode;
   // The data is asked for after the first version, so no change between the two can be missed.
-  if (!v) page = version.isError ? <Failed what="the console" error={version.error} onRetry={() => void version.refetch()} /> : <Loading what="conversations" />;
+  if (!v) page = version.isError ? <Failed what="the console" error={version.error} onRetry={() => void version.refetch()} /> : <Loading what="the page" />;
   else if (id) page = <ConversationPage key={id} id={id} me={me} />;
   else if (path === '/ops' || path === '/ops/') page = <ListPage params={params} needsPerson={v.needs_human} />;
+  else if (path === '/ops/tms-problems') page = <ProblemsPage params={params} />;
+  else if (path === '/ops/metrics') page = <MetricsPage params={params} />;
   else page = <Empty title="There is no such page"><a {...linkTo('/ops')} className="font-semibold text-accent underline">Open the conversations</a></Empty>;
 
   return (
     <div className="flex h-dvh flex-col">
-      <header className="flex min-h-13 shrink-0 items-center gap-4 border-b border-line bg-white px-4">
+      <header className="flex min-h-13 shrink-0 items-center gap-2 border-b border-line bg-white px-3 whitespace-nowrap lg:gap-4 lg:px-4">
         <a {...linkTo('/ops')} className="font-semibold">Dellivery <span className="text-accent">NDR</span></a>
         {v && (
           <a {...linkTo('/ops')} className={`rounded-md px-2 py-0.5 font-semibold ${v.needs_human ? 'bg-red-soft text-red' : 'text-soft'}`}>

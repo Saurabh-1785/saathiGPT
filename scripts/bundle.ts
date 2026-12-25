@@ -1,4 +1,5 @@
 // Bundles the server and its libraries into one file, dist/server.mjs (section 16.9).
+import { copyFileSync } from 'node:fs';
 import { build } from 'esbuild';
 
 await build({
@@ -15,3 +16,6 @@ await build({
     js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
   },
 });
+
+// Read at the first look at the metrics page, from next to the code that asks for it.
+copyFileSync('src/db/metrics.sql', 'dist/metrics.sql');

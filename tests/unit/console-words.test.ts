@@ -4,6 +4,7 @@ import { STATES } from '../../src/chat/states.ts';
 import { apiQuery, viewOf, withFilter } from '../../web/src/list-query.ts';
 import type { TimelineEvent, Write } from '../../web/src/ops-api.ts';
 import { answersOf, describe } from '../../web/src/timeline-text.ts';
+import { NO_DATA, rateText, rupeesText, spanText } from '../../web/src/metrics-text.ts';
 import { ago, changeText, fullTime, STATE } from '../../web/src/words.ts';
 
 const event = (type: string, o: Partial<TimelineEvent> = {}): TimelineEvent => ({ id: '1', type, actor: 'agent', by: null, at: '2026-12-24T04:30:00Z', data: {}, write: null, text: null, ...o });
@@ -70,5 +71,15 @@ group('filters in the address', () => {
     expect(withFilter(p(''), 'state', 'resolved').toString()).toBe('state=resolved&view=all');
     expect(withFilter(p('view=all&state=resolved&brand=boat'), 'view', 'needs').toString()).toBe('brand=boat');
     expect(withFilter(p('page=2'), 'page', '3').toString()).toBe('page=3');
+  });
+});
+
+group('metrics', () => {
+  it('a missing number is "No data yet", never 0, NaN or null; a real zero is shown', () => {
+    expect([rateText(null), spanText(null), rupeesText(null)]).toEqual([NO_DATA, NO_DATA, NO_DATA]);
+    expect([rateText(Number.NaN), spanText(Number.NaN), rupeesText(Number.POSITIVE_INFINITY)]).toEqual([NO_DATA, NO_DATA, NO_DATA]);
+    expect([rateText(0), rateText(28.6), rateText(100)]).toEqual(['0%', '28.6%', '100%']);
+    expect([spanText(0.4), spanText(30), spanText(95.5), spanText(1500)]).toEqual(['under 1 min', '30 min', '1 h 36 min', '1 d 1 h']);
+    expect([rupeesText(0), rupeesText(1.14), rupeesText(0.1)]).toEqual(['₹0.00', '₹1.14', '₹0.10']);
   });
 });

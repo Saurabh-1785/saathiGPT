@@ -8,7 +8,7 @@ import { replyLanguage } from '../chat/language.ts';
 import { missingDetails, RTO_REASON } from '../chat/proposals.ts';
 import { STATES } from '../chat/states.ts';
 import { type Lang, LANGS, render, type TemplateKey } from '../chat/templates.ts';
-import { now } from '../clock.ts';
+import { addDays, istDate, now } from '../clock.ts';
 import type { Db } from '../db/client.ts';
 import * as q from '../db/queries.ts';
 import { currentVersion } from '../live.ts';
@@ -17,6 +17,7 @@ import { isSlotOpen, type SlotCloses, SLOTS, validDays } from '../rules/dates.ts
 import type { OpsUser } from '../session.ts';
 import { activeNow } from '../write/policy.ts';
 import { ApiError } from './errors.ts';
+import { createMetrics } from './ops-metrics.ts';
 import { idOf, parsed } from './ops.ts';
 
 export type Alert = 'tms_key_rejected' | 'llm_credit' | 'llm_failing' | 'llm_cap' | 'no_sync';
@@ -30,6 +31,9 @@ export type ReadingDeps = {
   closes: SlotCloses;
   // DEMO_TOOLS_ENABLED
   demoTools: boolean;
+  // GO_LIVE_AT and WA_MESSAGE_PRICE_INR, for the metrics.
+  goLiveAt: Date;
+  messagePriceInr: number;
 };
 
 const NO_SYNC_AFTER_MS = 30 * 60_000;
@@ -64,6 +68,21 @@ const ListQuery = z.strictObject({
   sort: z.enum(['oldest', 'newest']).default('oldest'),
   page: z.coerce.number().int().min(1).max(100_000).default(1),
   per_page: z.coerce.number().int().min(1).max(PER_PAGE).default(PER_PAGE),
+});
+
+const PROBLEMS = ['needs_human', 'unknown', 'rejected'] as const;
+const WritesQuery = z.strictObject({
+  status: z.string().transform((v) => v.split(',')).pipe(z.array(z.enum(PROBLEMS))).default([...PROBLEMS]),
+  page: z.coerce.number().int().min(1).max(100_000).default(1),
+  per_page: z.coerce.number().int().min(1).max(PER_PAGE).default(PER_PAGE),
+});
+
+const DAYS_SHOWN = 7;
+const MetricsQuery = z.strictObject({
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+  brand: z.string().max(100).optional(),
+  source: z.string().transform((v) => v.split(',')).pipe(z.array(z.enum(['live', 'demo', 'eval']))).optional(),
 });
 
 const FROM = { customer: 'customer', agent: 'bot', human: 'team' } as const;
@@ -190,6 +209,29 @@ export function readingRoutes(app: FastifyInstance, d: ReadingDeps, userOf: (req
         return { ...e, write: write_id?.slice(-KEY_END) ?? null, text: text === null ? null : maskPhones(text), data: rest };
       }),
     };
+  });
+
+  // `id` is whole here, because settling a write needs it. The page shows only its last 8 characters.
+  app.get('/api/ops/writes', async (req) => {
+    const f = parsed(WritesQuery, req.query);
+    const [counts, rows] = await Promise.all([
+      q.problemCounts(d.db), q.problemWrites(d.db, { statuses: f.status.join(','), limit: f.per_page, offset: (f.page - 1) * f.per_page }),
+    ]);
+    return {
+      total: f.status.reduce((sum, s) => sum + counts[s], 0), page: f.page, per_page: f.per_page, counts,
+      writes: rows.map(({ customer_name, checked_by, checked_note, checked_at, ...r }) => ({
+        ...r, customer: shortName(customer_name), checked: checked_by && { by: checked_by, note: checked_note, at: checked_at },
+      })),
+    };
+  });
+
+  const metrics = createMetrics(d);
+  app.get('/api/ops/metrics', async (req) => {
+    const f = parsed(MetricsQuery, req.query);
+    const to = f.to ?? istDate();
+    const from = f.from ?? addDays(to, 1 - DAYS_SHOWN);
+    if (from > to) throw new ApiError(400, 'invalid_request', 'The first day is after the last day.');
+    return metrics({ from, to, brand: f.brand || null, sources: f.source ?? null });
   });
 
   app.get('/api/ops/brands', async () => ({ brands: await q.allBrands(d.db) }));

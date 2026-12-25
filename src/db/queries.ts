@@ -1,5 +1,6 @@
 // Every SQL statement of the app, one function each (except metrics.sql).
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { now } from '../clock.ts';
 import type { LlmCall } from '../llm/client.ts';
 import type { Db } from './client.ts';
@@ -627,6 +628,7 @@ export async function noteCustomerMessage(db: Db, conversationId: string): Promi
   await db`update conversations set last_customer_at = now() where id = ${conversationId}`;
 }
 
+// A chat that starts as opted_out gets no message (section 5.2, row 2), so it has no first message time.
 export async function createConversation(
   db: Db,
   c: {
@@ -638,7 +640,7 @@ export async function createConversation(
     insert into conversations (tenant_id, shipment_id, ndr_id, source, chat_token, state, reply_language, pending_field,
       next_action, next_action_at, first_message_at)
     values (${c.tenantId}, ${c.shipmentId}, ${c.ndrId}, ${c.source}, ${c.chatToken}, ${c.state}, ${c.replyLanguage},
-      ${c.pendingField}, ${c.nextAction}, ${c.nextActionAt}, now())
+      ${c.pendingField}, ${c.nextAction}, ${c.nextActionAt}, case when ${c.state}::text = 'opted_out' then null else now() end)
     returning id`;
   return row!.id;
 }
@@ -733,7 +735,8 @@ export async function saveOptOut(
     where status = 'open' and conversation_id in (
       select c.id from conversations c join shipments s on s.id = c.shipment_id
       where c.id = ${o.conversationId} or (${o.phoneHash}::text is not null and s.tenant_id = ${o.tenantId} and s.phone_hash = ${o.phoneHash}))`;
-  await db`update conversations c set state = 'opted_out', next_action = null, next_action_at = null, pending_field = null, updated_at = now()
+  // A booking the TMS confirmed before STOP stays, and so does its outcome (section 3.6, step 7).
+  await db`update conversations c set state = 'opted_out', outcome = coalesce(c.outcome, 'opted_out'), next_action = null, next_action_at = null, pending_field = null, updated_at = now()
     from shipments s
     where s.id = c.shipment_id and c.state not in ('opted_out')
       and (c.id = ${o.conversationId} or (${o.phoneHash}::text is not null and s.tenant_id = ${o.tenantId} and s.phone_hash = ${o.phoneHash}))
@@ -1093,6 +1096,74 @@ export async function shipmentExists(db: Db, shipmentId: string): Promise<boolea
 export async function allBrands(db: Db): Promise<({ key: string; name: string } & BrandSettings)[]> {
   return db<{ key: string; name: string } & BrandSettings>`
     select key, name, auto_contact, tone, allowed_actions, languages, remind_after_min, handoff_after_min from brands order by lower(name)`;
+}
+
+export type ProblemRow = {
+  id: string; status: 'needs_human' | 'unknown' | 'rejected'; kind: WriteKind; body: Record<string, unknown>; attempts: number;
+  last_http: number | null; last_error: string | null; next_attempt_at: Date | null; created_at: Date; conversation_id: string | null;
+  awb: string; brand: string; customer_name: string; readback: string | null; checked_by: string | null; checked_note: string | null; checked_at: Date | null;
+};
+
+// Section 10.6. The ones a person must check come first, the longest waiting on top; then the ones the
+// app still retries; then the refused ones, newest first. `checked_*`: a person said it is not in the TMS.
+export async function problemWrites(db: Db, o: { statuses: string; limit: number; offset: number }): Promise<ProblemRow[]> {
+  return db<ProblemRow>`
+    select w.id, w.status, w.kind, w.body, w.attempts::int as attempts, w.last_http::int as last_http, w.last_error,
+      case when w.status = 'unknown' then w.next_attempt_at end as next_attempt_at, w.created_at, w.conversation_id,
+      s.awb, b.name as brand, s.customer_name, rb.result as readback, ck.name as checked_by, ck.note as checked_note, ck.created_at as checked_at
+    from tms_writes w join shipments s on s.id = w.shipment_id join brands b on b.key = s.brand_key
+    left join lateral (
+      select e.data->>'result' as result from shipment_events e
+      where e.shipment_id = w.shipment_id and e.write_id = w.id and e.type = 'tms_readback' order by e.id desc limit 1) rb on true
+    left join lateral (
+      select u.name, e.data->>'note' as note, e.created_at from shipment_events e join ops_users u on u.id = e.ops_user_id
+      where e.shipment_id = w.shipment_id and e.write_id = w.id and e.type = 'tms_write_rejected' and e.actor = 'human' limit 1) ck on true
+    where w.status = any (string_to_array(${o.statuses}::text, ','))
+    order by array_position(array['needs_human', 'unknown', 'rejected'], w.status),
+      case when w.status = 'needs_human' then w.created_at end, w.created_at desc, w.id
+    limit ${o.limit}::int offset ${o.offset}::int`;
+}
+
+export async function problemCounts(db: Db): Promise<{ needs_human: number; unknown: number; rejected: number }> {
+  const [row] = await db<{ needs_human: number; unknown: number; rejected: number }>`
+    select count(*) filter (where status = 'needs_human')::int as needs_human, count(*) filter (where status = 'unknown')::int as unknown,
+      count(*) filter (where status = 'rejected')::int as rejected
+    from tms_writes where status in ('needs_human', 'unknown', 'rejected')`;
+  return row!;
+}
+
+// ---------- metrics (section 10.7) ----------
+
+export type MetricsFilter = { from: Date; to: Date; brand: string | null; sources: string[] | null };
+// Counts come back as text or number, depending on the driver.
+type Count = string | number;
+export type MetricsRow = Record<
+  'contacted' | 'replied' | 'resolved' | 'booked' | 'fixed' | 'rto' | 'needs_human' | 'opted_out' | 'fresh_ndrs' | 'fresh_within_30' | 'messages_sent' | 'llm_cost_inr', Count
+> & Record<'median_minutes_to_resolve' | 'rescued_pct' | 'rescued_or_fixed_pct' | 'within_30_pct' | 'est_live_cost_per_rescued', Count | null>;
+
+// Read at the first use. `npm run build` puts the file next to the bundle.
+let metricsSql: Promise<string> | null = null;
+const arrayText = (values: string[] | null) => values && `{${values.join(',')}}`;
+
+export async function metrics(db: Db, f: MetricsFilter, goLiveAt: Date, messagePriceInr: number): Promise<MetricsRow> {
+  metricsSql ??= readFile(new URL('./metrics.sql', import.meta.url), 'utf8');
+  const [row] = await db.query<MetricsRow>(await metricsSql, [f.from, f.to, f.brand, arrayText(f.sources), goLiveAt, messagePriceInr]);
+  return row!;
+}
+
+// The two splits metrics.sql does not return, over the same chats: outcomes, and how writes were confirmed.
+export async function metricsSplits(db: Db, f: MetricsFilter): Promise<{ what: 'outcome' | 'write'; name: string; n: number }[]> {
+  return db<{ what: 'outcome' | 'write'; name: string; n: number }>`
+    with c as (
+      select c.id, c.outcome from conversations c join shipments s on s.id = c.shipment_id
+      where c.first_message_at >= ${f.from} and c.first_message_at < ${f.to}
+        and (${f.brand}::text is null or s.brand_key = ${f.brand}::text)
+        and (${arrayText(f.sources)}::text[] is null or c.source = any (${arrayText(f.sources)}::text[]))
+        and c.close_reason is distinct from 'superseded'
+    )
+    select 'outcome' as what, outcome as name, count(*)::int as n from c where outcome is not null group by outcome
+    union all
+    select 'write', w.confirmed_by, count(*)::int from tms_writes w join c on c.id = w.conversation_id where w.status = 'confirmed' group by w.confirmed_by`;
 }
 
 // ---------- setup (scripts/seed.ts) ----------

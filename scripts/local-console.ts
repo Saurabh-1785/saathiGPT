@@ -30,6 +30,7 @@ const config = loadConfig({
   TMS_BASE_URL: 'https://tms.test', TMS_API_KEY: KEY, TMS_WEBHOOK_SECRET: 'w'.repeat(40),
   ENCRYPTION_KEY: key32(), PHONE_HASH_KEY: key32(), SESSION_SECRET: key32(),
   EVAL_HOOKS_ENABLED: 'true', SHARED_TEST_PHONES: '9000000000', LLM_MODEL: 'off', CHAT_DEADLINE_MS: '9000',
+  GO_LIVE_AT: new Date(now().getTime() - 5 * 3600_000).toISOString(),
   // The fake TMS has no limit, and the first poll waits until the chats are there.
   TMS_WINDOW_MAX: '100000', TMS_POLL_SHARE: '1000', POLL_START_DELAY_S: '45',
 });
@@ -49,6 +50,12 @@ const fake = new FakeTms();
 fake.addTenant(KEY);
 const services = createServices({ config, db, tmsFetch: fake.fetch, instanceId: 'local' });
 const app = buildServer(services);
+// What the fake TMS holds for one shipment, and the writes it got: only in this script, never in the app.
+app.get('/local/tms/:awb', async (req) => {
+  const { awb } = req.params as { awb: string };
+  const ndr = (await fake.fetch(`https://tms.test/v1/ndr?awb=${awb}`, { headers: { authorization: `Bearer ${KEY}` } }).then((r) => r.json())) as { data: { customer: { phone: string } }[] };
+  return { ...fake.shipment(KEY, awb), phone: ndr.data[0]?.customer.phone, writes: fake.requests.filter((r) => r.method === 'POST' && r.path.includes(`/${awb}/`)).map((r) => r.path.split('/').at(-1)) };
+});
 await services.ready();
 const { engine } = services;
 const [tenant] = await db<{ id: string }>`select id from tenants`;
@@ -81,6 +88,7 @@ async function chat(minutesAgo: number, o: Options, talk: (c: Chat) => Promise<u
   const by = `${minutesAgo} minutes`;
   await db`update messages set created_at = created_at - ${by}::interval where conversation_id = ${id}`;
   await db`update shipment_events set created_at = created_at - ${by}::interval where shipment_id = ${ids.shipmentId}`;
+  await db`update tms_writes set created_at = created_at - ${by}::interval, finished_at = finished_at - ${by}::interval where conversation_id = ${id}`;
   await db`update ndrs set attempted_at = ${now()}::timestamptz - ${by}::interval - interval '18 minutes' where shipment_id = ${ids.shipmentId}`;
   await db`update conversations set created_at = created_at - ${by}::interval, updated_at = updated_at - ${by}::interval, first_message_at = first_message_at - ${by}::interval,
     last_customer_at = last_customer_at - ${by}::interval, handed_off_at = handed_off_at - ${by}::interval, resolved_at = resolved_at - ${by}::interval where id = ${id}`;
@@ -119,6 +127,8 @@ named.change = await chat(140, {}, async (c) => {
   await q.saveSetting(db, 'tms_change_policy', { second_reattempt: 'auto' });
 });
 named.write_failed = await chat(66, {}, async (c) => { fake.failBefore(1, 'reattempt'); fake.reject('reattempt', 'BAD_DATE'); await book(c, 16_000); });
+named.write_failed_2 = await chat(20, { reason: 'FUTURE_DELIVERY_REQUESTED' }, async (c) => { fake.failBefore(1, 'reattempt'); fake.reject('reattempt', 'BAD_DATE'); await book(c, 16_000); });
+named.refused = await chat(41, {}, async (c) => { fake.reject('reattempt', 'BAD_DATE'); await book(c); });
 named.closed_abuse = await chat(500, {}, (c) => c.say('you are a bloody idiot'));
 named.closed_ops = await chat(700, {}, async (c) => { await silent(c); await engine.closeByOps(c.id, { id: asha!.id, role: 'agent' }, 'Reached by phone, wants no change'); });
 named.opted_out = await chat(33, {}, (c) => c.say('STOP'));
@@ -136,6 +146,9 @@ for (const [i, reason] of ['CUSTOMER_NOT_REACHABLE', 'ADDRESS_ISSUE', 'FUTURE_DE
 fake.failBefore(100_000, 'reattempt');
 named.write_pending = await chat(3, {}, async (c) => { await c.say('Monday evening'); await c.say('yes', 6500); });
 named.held_write_running = await chat(6, {}, taken(meera!, async (c) => { await c.say('Monday morning'); await c.say('yes', 6500); }));
+// LLM_MODEL is off here, so a few cost rows are made up for the metrics page.
+await db`insert into llm_calls (conversation_id, message_id, provider, model, prompt_version, cost_inr, latency_ms, result)
+  select conversation_id, id, 'fake', 'made-up', 'v1', 0.012, 900, 'ok' from messages where sender = 'customer' and id % 3 = 0`;
 // `writing` lasts only as long as one request, so it is set by hand.
 named.writing = await chat(1, {}, (c) => c.say('Monday morning'));
 await db`update conversations set state = 'writing' where id = ${named.writing.id}`;

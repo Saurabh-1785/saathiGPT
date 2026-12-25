@@ -46,6 +46,21 @@ export type Detail = {
   messages: OpsMessage[];
 };
 export type TimelineEvent = { id: string; type: string; actor: string; by: string | null; at: string; data: Record<string, any>; write: string | null; text: string | null };
+export type ProblemStatus = 'needs_human' | 'unknown' | 'rejected';
+export type Problem = {
+  id: string; status: ProblemStatus; kind: Write['kind']; body: Record<string, string>; attempts: number; last_http: number | null; last_error: string | null;
+  next_attempt_at: string | null; created_at: string; conversation_id: string | null; awb: string; brand: string; customer: string;
+  readback: 'match' | 'no_match' | 'cannot_tell' | null; checked: { by: string; note: string; at: string } | null;
+};
+export type Problems = { total: number; page: number; per_page: number; counts: Record<ProblemStatus, number>; writes: Problem[] };
+export type Metrics = {
+  from: string; to: string; go_live_at: string; contacted: number; replied: number; replied_pct: number | null; resolved: number; resolved_pct: number | null;
+  rescued: number; rescued_pct: number | null; rescued_or_fixed: number; rescued_or_fixed_pct: number | null; median_minutes_to_resolve: number | null;
+  within_30: { ndrs: number; in_time: number; pct: number | null }; needs_human: number; needs_human_pct: number | null; opted_out: number; opted_out_pct: number | null;
+  by_outcome: Record<'reattempt' | 'address_updated' | 'prepaid' | 'rto', number>; write_health: Record<'response' | 'retry' | 'readback' | 'human', number>;
+  messages_sent: number; message_price_inr: number;
+  cost_inr: { llm_total: number; per_rescued_llm: number | null; per_rescued_estimated_live: number | null };
+};
 export type Brand = { key: string; name: string };
 
 export type ActionBody =
@@ -71,6 +86,9 @@ export const opsApi = {
   brands: () => read<{ brands: Brand[] }>('/brands'),
   checkPincode: (id: string, pincode: string) => read<{ ok: true }>(`${chat(id)}/pincode/${encodeURIComponent(pincode)}`),
   phone: (shipmentId: string) => read<{ phone: string }>(`/shipments/${shipmentId}/phone`),
+  problems: (query: string) => read<Problems>(`/writes?${query}`),
+  settle: (writeId: string, inTms: boolean, note: string) => change<{ status: string }>(`/writes/${writeId}/settle`, { in_tms: inTms, note }),
+  metrics: (query: string) => read<Metrics>(`/metrics?${query}`),
   takeOver: (id: string) => change<{ mode: string }>(`${chat(id)}/takeover`),
   handBack: (id: string) => change<{ state: string }>(`${chat(id)}/release`),
   send: (id: string, text: string) => change<{ seq: number }>(`${chat(id)}/messages`, { text }),

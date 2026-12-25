@@ -2,6 +2,7 @@
 // offers what can work: days without Sundays, open slots, actions the brand allows.
 import { type FormEvent, type ReactNode, useState } from 'react';
 import { type ActionBody, type Change, type Detail, opsApi, type Slot } from '../ops-api.ts';
+import { linkTo } from '../router.ts';
 import { useChange, useChanging } from '../use-change.ts';
 import { changeText, dayText, slotText } from '../words.ts';
 import { Button, FIELD, Problem, problemText } from './ui.tsx';
@@ -243,7 +244,7 @@ export function Actions({ chat, isAdmin }: { chat: Detail; isAdmin: boolean }) {
   return (
     <div className="space-y-3">
       <Requested chat={chat} onDone={done} />
-      {chat.write_unclear && <Problem>An earlier change needs checking in the TMS. Until then no new change can be sent.</Problem>}
+      {chat.write_unclear && <Problem>An earlier change needs checking in the TMS. Until then no new change can be sent. <a {...linkTo('/ops/tms-problems?status=needs_human')} className="text-accent underline">Open TMS problems</a></Problem>}
       {chat.write_running && <p role="status" className="rounded-lg bg-amber-soft px-3 py-2 font-semibold text-amber">Waiting for the TMS</p>}
       {message && !off && <p role="status" className="rounded-lg bg-accent-soft px-3 py-2 font-semibold">{message}</p>}
       {!chat.held_by_me && <p className="text-soft">{chat.mode === 'human' ? `Only ${chat.holder} can change this shipment now.` : 'Take over the chat to book, change the address or return the parcel.'}</p>}

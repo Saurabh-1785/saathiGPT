@@ -594,7 +594,9 @@ export function createEngine(deps: EngineDeps) {
   }
 
   async function save(tx: Db, c: q.ChatContext, next: ReturnType<typeof timer>): Promise<void> {
-    const handedOff = await q.saveConversation(tx, { ...c, ...next });
+    // The TMS can say OPTED_OUT too (section 5.3). A confirmed outcome from before stays.
+    const outcome = c.outcome ?? (c.state === 'opted_out' ? 'opted_out' : null);
+    const handedOff = await q.saveConversation(tx, { ...c, outcome, ...next });
     if (handedOff) await chatEvent(tx, c, 'handed_to_ops', 'agent', { reason: c.handoff_reason });
     timerSet(c.id, next.nextActionAt);
   }

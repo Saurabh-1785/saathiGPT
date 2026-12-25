@@ -2,6 +2,7 @@
 // cards on a phone. Filters and paging run on the server.
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Filters, setAddress } from '../components/Filters.tsx';
+import { Tabs } from '../components/Tabs.tsx';
 import { Ago, Button, Empty, Failed, Loading, StatusLabel } from '../components/ui.tsx';
 import { apiQuery, FILTERS, viewOf, VIEWS, withFilter } from '../list-query.ts';
 import { opsApi, type Row } from '../ops-api.ts';
@@ -98,13 +99,7 @@ export function ListPage({ params, needsPerson }: { params: URLSearchParams; nee
   return (
     <div className="pb-6">
       <h1 className="sr-only">Conversations</h1>
-      <div className="flex gap-1 overflow-x-auto border-b border-line bg-white px-3" role="group" aria-label="Quick views">
-        {VIEWS.map((v) => (
-          <button key={v.key} type="button" aria-pressed={v.key === view} onClick={() => setAddress(withFilter(params, 'view', v.key))} className={`min-h-11 shrink-0 border-b-2 px-3 font-semibold ${v.key === view ? 'border-accent text-accent' : 'border-transparent text-soft hover:text-ink'}`}>
-            {v.label}{v.key === 'needs' ? ` (${needsPerson})` : ''}
-          </button>
-        ))}
-      </div>
+      <Tabs label="Quick views" open={view} onOpen={(key) => setAddress(withFilter(params, 'view', key))} tabs={VIEWS.map((v) => ({ key: v.key, label: v.key === 'needs' ? `${v.label} (${needsPerson})` : v.label }))} />
       <div className="px-3 py-3"><Filters params={params} /></div>
 
       {list.isPending ? <Loading what="conversations" />

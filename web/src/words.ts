@@ -73,6 +73,9 @@ export const say = (words: Record<string, string>, code: string | null | undefin
 const DAY = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 const FULL = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' });
 
+const CLOCK = new Intl.DateTimeFormat('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' });
+
+export const clockTime = (iso: string): string => CLOCK.format(new Date(iso));
 // A delivery date, YYYY-MM-DD, as "Thu 24 Dec".
 export const dayText = (date: string): string => DAY.format(new Date(`${date}T12:00:00Z`)).replace(',', '');
 export const fullTime = (iso: string): string => `${FULL.format(new Date(iso))}, Indian time`;
@@ -80,9 +83,14 @@ export const fullTime = (iso: string): string => `${FULL.format(new Date(iso))},
 // "12 min ago", or with `bare` the length alone: "12 min".
 export function ago(iso: string, nowMs: number, bare = false): string {
   const min = Math.floor((nowMs - Date.parse(iso)) / 60_000);
-  if (min < 1) return bare ? 'under 1 min' : 'just now';
-  const text = min < 60 ? `${min} min` : min < 24 * 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${Math.floor(min / 1440)} d ${Math.floor((min % 1440) / 60)} h`;
-  return bare ? text : `${text} ago`;
+  if (min < 1 && !bare) return 'just now';
+  return bare ? spanOf(min) : `${spanOf(min)} ago`;
+}
+
+export function spanOf(min: number): string {
+  if (min < 1) return 'under 1 min';
+  if (min < 60) return `${min} min`;
+  return min < 24 * 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${Math.floor(min / 1440)} d ${Math.floor((min % 1440) / 60)} h`;
 }
 
 export const slotText = (b: { date: string; slot: Slot | string }): string => `${dayText(b.date)}, ${b.slot}`;

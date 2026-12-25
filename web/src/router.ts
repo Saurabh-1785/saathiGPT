@@ -1,4 +1,4 @@
-// The console's addresses: /ops and /ops/conversations/{id}. A few lines instead of a router package.
+// The console's addresses: /ops, /ops/conversations/{id}, /ops/tms-problems and /ops/metrics. A few lines instead of a router package.
 import { type MouseEvent, useSyncExternalStore } from 'react';
 
 const listeners = new Set<() => void>();
@@ -25,6 +25,16 @@ export function useAddress(): { path: string; params: URLSearchParams } {
   const [path = '', search = ''] = address.split('?');
   if (path === '/ops') lastList = address;
   return { path, params: new URLSearchParams(search) };
+}
+
+// The same page with one filter changed; a changed filter goes back to page 1.
+export function setParam(params: URLSearchParams, key: string, value: string): void {
+  const next = new URLSearchParams(params);
+  if (value) next.set(key, value);
+  else next.delete(key);
+  if (key !== 'page') next.delete('page');
+  const query = next.toString();
+  navigate(query ? `${location.pathname}?${query}` : location.pathname);
 }
 
 export const listAddress = () => lastList;
