@@ -14,12 +14,13 @@ import type { OpsUser } from '../session.ts';
 import type { TmsClient, TmsTenant } from '../tms/client.ts';
 import type { RunResult, WriteService } from '../write/service.ts';
 import { openingLanguages, replyLanguage } from './language.ts';
+import { openingText } from './opening.ts';
 import { actionText, assertPincode, checkedAction, type OpsAction } from './ops-action.ts';
 import { actionLine, bookingBody, fillWithDefaults, mergeRead, newDateOffer, nextStep, type Step, type StepContext } from './proposals.ts';
 import { heldChat, inProgress, optedOut, Refusal, superseded } from './refusal.ts';
 import { sendBot, type Outgoing } from './send.ts';
 import { assertMove, type State } from './states.ts';
-import { ADDRESS_PROBLEM, DONE_WORD, formatDay, type Lang, render, renderOpening, slotName, type TemplateKey, type Tone } from './templates.ts';
+import { DONE_WORD, formatDay, type Lang, render, slotName, type TemplateKey } from './templates.ts';
 
 export type EngineDeps = {
   db: Db;
@@ -548,7 +549,11 @@ export function createEngine(deps: EngineDeps) {
       if (c.mode === 'agent') {
         await q.insertEvent(db, {
           tenantId: c.tenant_id, shipmentId: c.shipment_id, conversationId, type: 'message_read', actor: 'agent',
-          data: { intents: read.result.intents, reader: read.route, confidence: read.result.confidence },
+          data: {
+            intents: read.result.intents, reader: read.route, confidence: read.result.confidence,
+            // The LLM saw an address the detector had missed (section 7.3). Counted on the Status page.
+            ...(read.possibleAddressLeak ? { possible_address_leak: true } : {}),
+          },
         });
       }
       await q.noteCustomerMessage(db, conversationId);
@@ -813,20 +818,6 @@ export function createEngine(deps: EngineDeps) {
 
   // ---------- the first message ----------
 
-  function openingKey(reason: string, remark: string | null): TemplateKey {
-    if (reason === 'FUTURE_DELIVERY_REQUESTED') return 'open.future';
-    if (reason === 'ADDRESS_ISSUE') return 'open.address';
-    if (reason === 'COD_NOT_READY') return 'open.cod';
-    if (reason === 'CUSTOMER_REFUSED') return /not ordered/i.test(remark ?? '') ? 'open.not_ordered' : 'open.refused';
-    return 'open.not_reachable';
-  }
-
-  function addressProblem(remark: string | null): keyof typeof ADDRESS_PROBLEM {
-    if (/pincode/i.test(remark ?? '')) return 'pincode_mismatch';
-    if (/landmark|locate/i.test(remark ?? '')) return 'landmark_needed';
-    return 'house_missing';
-  }
-
   async function startConversation(o: {
     tenantId: string; shipmentId: string; ndrId: string; source: 'live' | 'eval' | 'demo'; ndrClosed?: boolean;
   }): Promise<{ conversationId: string; messages: string[] }> {
@@ -847,17 +838,14 @@ export function createEngine(deps: EngineDeps) {
       return { conversationId: id, messages: await sendBot(db, id, [{ key: 'resolved.already', text: render('resolved.already', langs[0]!) }]) };
     }
 
-    const key = openingKey(s.reason_code, s.courier_remark);
-    const tone: Tone = s.tone;
-    const text = langs
-      .map((lang) => {
-        const vars = {
-          name: firstName(s.customer_name), brand: s.brand_name, item: s.item_name ?? s.brand_name, cod: String(s.cod_amount ?? ''),
-          address_problem: ADDRESS_PROBLEM[addressProblem(s.courier_remark)][lang],
-        };
-        return renderOpening(key, lang, vars, { tone, prepaid: s.allowed_actions.includes('prepaid'), unknownReason: s.reason_code === 'OTHER' });
-      })
-      .join('\n\n');
+    const openings = langs.map((lang) =>
+      openingText({
+        reason: s.reason_code, remark: s.courier_remark, lang, name: s.customer_name, brand: s.brand_name, item: s.item_name, cod: s.cod_amount,
+        tone: s.tone, prepaid: s.allowed_actions.includes('prepaid'),
+      }),
+    );
+    const key = openings[0]!.key;
+    const text = openings.map((o) => o.text).join('\n\n');
 
     const remindAt = new Date(now().getTime() + s.remind_after_min * 60_000);
     const started = await db.begin(async (tx) => {

@@ -3,7 +3,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
 import { Tabs } from '../components/Tabs.tsx';
-import { Ago, Button, Empty, Failed, FIELD, Loading, Problem, problemText, StatusLabel } from '../components/ui.tsx';
+import { Ago, Button, Empty, Failed, FIELD, Loading, Pager, Problem, problemText, StatusLabel } from '../components/ui.tsx';
 import { opsApi, type Problem as Row, type ProblemStatus } from '../ops-api.ts';
 import { linkTo, setParam } from '../router.ts';
 import { answerText } from '../timeline-text.ts';
@@ -82,7 +82,6 @@ export function ProblemsPage({ params }: { params: URLSearchParams }) {
   const list = useQuery({ queryKey: ['problems', query], queryFn: () => opsApi.problems(query), placeholderData: keepPreviousData });
   const [saved, setSaved] = useState('');
   const page = list.data;
-  const first = page ? (page.page - 1) * page.per_page + 1 : 0;
   const read = (w: Row) => (w.readback ? READBACK[w.readback] : 'Not read back');
 
   return (
@@ -124,13 +123,7 @@ export function ProblemsPage({ params }: { params: URLSearchParams }) {
                 </li>
               ))}
             </ul>
-            {page!.total > page!.per_page && (
-              <div className="flex items-center gap-2 px-3 pt-3 text-soft">
-                <span className="mr-auto tabular-nums">{first} to {first + page!.writes.length - 1} of {page!.total}</span>
-                <Button disabled={page!.page === 1} onClick={() => setParam(params, 'page', String(page!.page - 1))}>Previous</Button>
-                <Button disabled={page!.page * page!.per_page >= page!.total} onClick={() => setParam(params, 'page', String(page!.page + 1))}>Next</Button>
-              </div>
-            )}
+            <div className="flex flex-wrap items-center gap-2 px-3 pt-3 text-soft"><Pager page={page!} shown={page!.writes.length} onPage={(n) => setParam(params, 'page', String(n))} /></div>
           </div>
         )}
     </div>

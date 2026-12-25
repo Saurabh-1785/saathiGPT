@@ -1129,6 +1129,49 @@ export async function problemWrites(db: Db, o: { statuses: string; limit: number
     limit ${o.limit}::int offset ${o.offset}::int`;
 }
 
+export type NotContactedRow = {
+  id: string; awb: string; brand: string; customer_name: string; reason_code: string; courier_remark: string | null; attempt_no: number; attempted_at: Date;
+  why: 'opted_out' | 'not_pilot' | 'limit' | 'waiting';
+};
+
+// Section 10.5: our own shipments whose newest NDR is open and never had a chat, newest attempt first.
+// The reasons are the start gates of section 3.1; `waiting` passes them all, so the next full read starts it.
+export async function notContacted(
+  db: Db, f: { maxOpen: number; brand: string | null; reason: string | null; why: string | null; limit: number; offset: number },
+): Promise<{ total: number; rows: NotContactedRow[] }> {
+  const rows = await db<NotContactedRow & { total: number }>`
+    with live as (
+      select count(*) as n from conversations c join tenants t on t.id = c.tenant_id
+      where t.kind = 'own' and c.source = 'live' and c.state not in ('resolved', 'closed', 'opted_out')
+    ), waiting as (
+      select s.id, s.awb, b.name as brand, s.customer_name, n.reason_code, n.courier_remark, n.attempt_no::int as attempt_no, n.attempted_at,
+        case
+          when exists (select 1 from opt_outs o where o.tenant_id = s.tenant_id and o.phone_hash = s.phone_hash)
+            or exists (select 1 from tms_writes w where w.shipment_id = s.id and w.kind = 'opt_out') then 'opted_out'
+          when not b.auto_contact then 'not_pilot'
+          when n.first_import and live.n >= ${f.maxOpen}::int then 'limit'
+          else 'waiting'
+        end as why
+      from live, shipments s
+      join tenants t on t.id = s.tenant_id and t.kind = 'own'
+      join brands b on b.key = s.brand_key
+      join lateral (select * from ndrs x where x.shipment_id = s.id order by x.attempted_at desc, x.first_seen_at desc limit 1) n on true
+      where n.tms_status = 'open' and not exists (select 1 from conversations c where c.ndr_id = n.id)
+        and (${f.brand}::text is null or s.brand_key = ${f.brand}::text)
+        and (${f.reason}::text is null or n.reason_code = ${f.reason}::text)
+    ), wanted as (select * from waiting where ${f.why}::text is null or why = ${f.why}::text)
+    select t.total, p.* from (select count(*)::int as total from wanted) t
+    left join lateral (select * from wanted order by attempted_at desc, awb limit ${f.limit}::int offset ${f.offset}::int) p on true
+    order by p.attempted_at desc, p.awb`;
+  return { total: rows[0]!.total, rows: rows.filter((r) => r.id !== null) };
+}
+
+export async function possibleAddressLeaks(db: Db): Promise<number> {
+  const [row] = await db<{ n: number }>`
+    select count(*)::int as n from shipment_events where type = 'message_read' and data->>'possible_address_leak' = 'true'`;
+  return row!.n;
+}
+
 export async function problemCounts(db: Db): Promise<{ needs_human: number; unknown: number; rejected: number }> {
   const [row] = await db<{ needs_human: number; unknown: number; rejected: number }>`
     select count(*) filter (where status = 'needs_human')::int as needs_human, count(*) filter (where status = 'unknown')::int as unknown,

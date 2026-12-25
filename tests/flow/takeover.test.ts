@@ -358,3 +358,16 @@ describe('ops writes use the bot\'s outbox', () => {
     await expect(act(c, asha, evening)).rejects.toMatchObject({ code: 'opted_out' });
   });
 });
+
+describe('the counter of possible address leaks (section 7.3)', () => {
+  it('a message whose address only the LLM noticed is marked on the timeline, without its text', async () => {
+    llm = async () => answer({ addressPresent: true });
+    const c = await open();
+    await c.say('deliver it where my sister lives');
+    expect(await q.possibleAddressLeaks(w.db)).toBe(1);
+    expect(JSON.stringify(await events(c, 'message_read'))).not.toContain('sister');
+    llm = async () => answer();
+    await c.say('hmm let me think about when I am back from my trip');
+    expect(await q.possibleAddressLeaks(w.db)).toBe(1);
+  });
+});

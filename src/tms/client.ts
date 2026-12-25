@@ -215,13 +215,13 @@ export function createTmsClient(cfg: { baseUrl: string; timeoutMs: number; fetch
     async listOpenNdrs(
       tenant: TmsTenant,
       fromPage: number,
-      onPage: (page: number, rows: S.Ndr[], nextPage: number | null) => Promise<void>,
+      onPage: (page: number, rows: S.Ndr[], nextPage: number | null, total: number) => Promise<void>,
       opts: CallOptions,
     ): Promise<void> {
       let page: number | null = fromPage;
       while (page !== null) {
         const res: S.NdrPage = await read(tenant, `/v1/ndr?status=open&page=${page}&per_page=${PAGE_SIZE}`, S.NdrPage, opts);
-        await onPage(page, res.data, res.next_page);
+        await onPage(page, res.data, res.next_page, res.total);
         page = res.next_page;
       }
     },

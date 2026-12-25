@@ -57,7 +57,8 @@ export type LlmClient = {
   read: LlmReader;
   // Today's spending found in llm_calls after a start (section 7.8, "Counting the cap").
   addSpent(inr: number): void;
-  status(): { off: Exclude<Skip, 'deadline' | 'rate'> | null; spentTodayInr: number };
+  // `failuresLastHour`: calls that gave no usable answer, since the start of the app.
+  status(): { model: string; off: Exclude<Skip, 'deadline' | 'rate'> | null; spentTodayInr: number; failuresLastHour: number };
 };
 
 const MIN_TIME_LEFT_MS = 10_000;
@@ -102,6 +103,8 @@ export function createLlmClient(o: {
   const ms = o.ms ?? (() => performance.now());
   const cache = o.cache ?? memoryCache();
   let failures: number[] = [];
+  let hour: number[] = [];
+  const lastHour = () => (hour = hour.filter((t) => t > now().getTime() - 60 * WINDOW_MS));
   let calls: number[] = [];
   let pausedUntil = -Infinity;
   let creditOut = false;
@@ -118,6 +121,10 @@ export function createLlmClient(o: {
     if (today().inr >= o.dailyCapInr) return 'cap';
     if (ms() < pausedUntil) return 'paused';
     return null;
+  }
+
+  function noteFailure(): void {
+    lastHour().push(now().getTime());
   }
 
   function failed(t: number): void {
@@ -163,6 +170,7 @@ export function createLlmClient(o: {
     });
 
     if (reply.kind !== 'ok') {
+      noteFailure();
       if (reply.kind === 'http_error' && reply.status === 402) {
         creditOut = true;
         log.error('llm_credit_used_up', { status: 402 });
@@ -174,12 +182,14 @@ export function createLlmClient(o: {
       return { result: null, call: call(result) };
     }
     if (reply.refusal || !reply.content) {
+      noteFailure();
       failed(ms());
       log.warn('llm_failed', { code: 'refused', duration_ms: latencyMs });
       return { result: null, call: call('refused') };
     }
     const a = answer(reply.content, { call: call('ok') });
     if (!a.result) {
+      noteFailure();
       failed(ms());
       log.warn('llm_failed', { code: 'bad_json', duration_ms: latencyMs });
       return { result: null, call: call('bad_json') };
@@ -191,7 +201,7 @@ export function createLlmClient(o: {
   return {
     read,
     addSpent: (inr) => void (today().inr += inr),
-    status: () => ({ off: off(), spentTodayInr: today().inr }),
+    status: () => ({ model: provider.model, off: off(), spentTodayInr: today().inr, failuresLastHour: lastHour().length }),
   };
 }
 

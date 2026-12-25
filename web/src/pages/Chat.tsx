@@ -1,12 +1,12 @@
 // The customer chat at /c/{token} (section 9.4). Phone first.
-// - Every word on the page comes from PAGE_TEXT in src/chat/template-text.ts (rule 4).
+// - Every word on the page comes from PAGE_TEXT in src/chat/page-text.ts (rule 4).
 // - A message shows "sending", then its time, or "not sent" with a retry button. A retry sends the
 //   same client_msg_id, so the server handles it once (it answers the first result again).
 // - It checks for new messages every 3 seconds while the tab is visible, so a late confirmation
 //   after "noted" appears by itself.
 // - After STOP the box is replaced by a closed notice.
 import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { PAGE_TEXT } from '../../../src/chat/template-text.ts';
+import { PAGE_TEXT } from '../../../src/chat/page-text.ts';
 import { type Chat, chatApi, type ChatLang, type ChatMessage, HttpError } from '../api.ts';
 import { Bubble, Typing } from '../components/Bubble.tsx';
 

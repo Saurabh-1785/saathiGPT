@@ -49,3 +49,20 @@ export function currentVersion(): number {
   version ||= now().getTime();
   return version;
 }
+
+// Reads something once per version and keeps the answer until the version changes, so a page that only
+// waits never touches the database (rule 9). A failed read is tried again at the next call.
+export function perVersion<T>(read: () => Promise<T>): () => Promise<T> {
+  let kept: { version: number; answer: Promise<T> } | null = null;
+  return () => {
+    const current = currentVersion();
+    if (kept?.version !== current) {
+      const mine = { version: current, answer: read() };
+      kept = mine;
+      mine.answer.catch(() => {
+        if (kept === mine) kept = null;
+      });
+    }
+    return kept!.answer;
+  };
+}

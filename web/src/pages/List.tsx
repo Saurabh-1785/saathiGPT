@@ -3,7 +3,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Filters, setAddress } from '../components/Filters.tsx';
 import { Tabs } from '../components/Tabs.tsx';
-import { Ago, Button, Empty, Failed, Loading, StatusLabel } from '../components/ui.tsx';
+import { Ago, Button, Empty, Failed, Loading, Pager, StatusLabel } from '../components/ui.tsx';
 import { apiQuery, FILTERS, viewOf, VIEWS, withFilter } from '../list-query.ts';
 import { opsApi, type Row } from '../ops-api.ts';
 import { linkTo } from '../router.ts';
@@ -94,7 +94,6 @@ export function ListPage({ params, needsPerson }: { params: URLSearchParams; nee
   const newest = params.get('sort') === 'newest';
   const filtered = FILTERS.some((key) => params.get(key)) || Boolean(params.get('q'));
   const page = list.data;
-  const first = page ? (page.page - 1) * page.per_page + 1 : 0;
 
   return (
     <div className="pb-6">
@@ -117,16 +116,10 @@ export function ListPage({ params, needsPerson }: { params: URLSearchParams; nee
 
       {page && page.total > 0 && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 pt-3 text-soft">
-          <span className="tabular-nums">{page.conversations.length ? `${first} to ${first + page.conversations.length - 1} of ${page.total}` : `${page.total} in all`}</span>
           <button type="button" onClick={() => setAddress(withFilter(params, 'sort', newest ? '' : 'newest'))} className="min-h-10 font-semibold text-accent underline">
             {newest ? 'Show longest waiting first' : 'Show newest first'}
           </button>
-          {page.total > page.per_page && (
-            <span className="ml-auto flex gap-2">
-              <Button disabled={page.page === 1} onClick={() => setAddress(withFilter(params, 'page', String(page.page - 1)))}>Previous</Button>
-              <Button disabled={page.page * page.per_page >= page.total} onClick={() => setAddress(withFilter(params, 'page', String(page.page + 1)))}>Next</Button>
-            </span>
-          )}
+          <Pager page={page} shown={page.conversations.length} onPage={(n) => setAddress(withFilter(params, 'page', String(n)))} />
         </div>
       )}
     </div>

@@ -7,21 +7,26 @@ import { HttpError } from '../api.ts';
 import { Ago, Empty, Failed, Loading } from '../components/ui.tsx';
 import { type Alert, type Me, opsApi, type Version } from '../ops-api.ts';
 import { linkTo, useAddress } from '../router.ts';
+import { BrandsPage } from './Brands.tsx';
 import { ConversationPage } from './Conversation.tsx';
 import { ListPage } from './List.tsx';
 import { LoginPage } from './Login.tsx';
 import { MetricsPage } from './Metrics.tsx';
+import { NotContactedPage } from './NotContacted.tsx';
+import { StatusPage } from './Status.tsx';
 import { ProblemsPage } from './TmsProblems.tsx';
 
 const CHECK_EVERY_MS = 3000;
-// Not reloaded when the version changes.
+// Not reloaded when the version changes. The Brands page reloads the brands after a save.
 const KEEP = new Set<unknown>(['me', 'version', 'brands']);
 
-// The next pages of section 10 add their line here.
 const MENU = [
   { label: 'Conversations', to: '/ops', open: (path: string) => path === '/ops' || path.startsWith('/ops/conversations/') },
+  { label: 'Not contacted', to: '/ops/not-contacted', open: (path: string) => path === '/ops/not-contacted' },
   { label: 'TMS problems', to: '/ops/tms-problems', open: (path: string) => path === '/ops/tms-problems' },
   { label: 'Metrics', to: '/ops/metrics', open: (path: string) => path === '/ops/metrics' },
+  { label: 'Brands', to: '/ops/brands', open: (path: string) => path === '/ops/brands' },
+  { label: 'Status', to: '/ops/status', open: (path: string) => path === '/ops/status' },
 ];
 
 const ALERT: Record<Alert, string> = {
@@ -100,6 +105,7 @@ function Shell({ me }: { me: Me }) {
           {m.label}
         </a>
       ))}
+      {me.role === 'agent' && <p className="px-3 pt-3 text-[13px] whitespace-normal text-soft">The demo account cannot see phone numbers or change settings.</p>}
     </nav>
   );
   const v = version.data;
@@ -112,6 +118,9 @@ function Shell({ me }: { me: Me }) {
   else if (path === '/ops' || path === '/ops/') page = <ListPage params={params} needsPerson={v.needs_human} />;
   else if (path === '/ops/tms-problems') page = <ProblemsPage params={params} />;
   else if (path === '/ops/metrics') page = <MetricsPage params={params} />;
+  else if (path === '/ops/not-contacted') page = <NotContactedPage params={params} />;
+  else if (path === '/ops/brands') page = <BrandsPage isAdmin={me.role === 'admin'} />;
+  else if (path === '/ops/status') page = <StatusPage isAdmin={me.role === 'admin'} />;
   else page = <Empty title="There is no such page"><a {...linkTo('/ops')} className="font-semibold text-accent underline">Open the conversations</a></Empty>;
 
   return (

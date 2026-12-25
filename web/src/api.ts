@@ -17,7 +17,7 @@ export class HttpError extends Error {
   }
 }
 
-export async function call<T>(method: 'GET' | 'POST', url: string, body?: unknown, timeoutMs = 30_000, headers: Record<string, string> = {}): Promise<T> {
+export async function call<T>(method: 'GET' | 'POST' | 'PUT', url: string, body?: unknown, timeoutMs = 30_000, headers: Record<string, string> = {}): Promise<T> {
   let res: Response;
   try {
     res = await fetch(url, {

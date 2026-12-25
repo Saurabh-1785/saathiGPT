@@ -66,6 +66,8 @@ export class FakeTms {
   private writeCount = 0;
   // Called before each write is handled, with its number (1, 2, ...). May be async.
   onWrite: ((n: number, kind: WriteKind) => void | Promise<void>) | undefined;
+  // Called before each read is handled.
+  onRead: (() => void) | undefined;
   // false, as the sandbox does (docs/tms-findings.md, check 16): after an opt-out a repeated key
   // still gets its saved answer. true: even a repeated key gets 409; only for R19's "match" branch.
   optOutBeforeReplay = false;
@@ -205,6 +207,7 @@ export class FakeTms {
     const run = () => this.handle(key, method, url, body, idem);
 
     if (write) await this.onWrite?.(++this.writeCount, write);
+    else this.onRead?.();
     const fault = this.takeFault(write);
     if (fault?.type === 'refuse') {
       log.status = 'dropped';

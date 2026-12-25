@@ -61,7 +61,26 @@ export type Metrics = {
   messages_sent: number; message_price_inr: number;
   cost_inr: { llm_total: number; per_rescued_llm: number | null; per_rescued_estimated_live: number | null };
 };
-export type Brand = { key: string; name: string };
+export type NotContacted = {
+  id: string; awb: string; brand: string; customer: string; reason_code: string; remark: string | null; attempt_no: number; attempted_at: string;
+  why: 'opted_out' | 'not_pilot' | 'limit' | 'waiting';
+};
+export type NotContactedPage = { total: number; page: number; per_page: number; shipments: NotContacted[] };
+export type Policy = {
+  second_reattempt: 'auto' | 'human'; rto_after_reattempt: 'auto' | 'human'; reattempt_after_rto: 'auto' | 'human' | 'recent'; second_address: 'auto' | 'human';
+};
+export type Status = {
+  version: string; started_at: string;
+  sync: { on: boolean; last_webhook_at: string | null; last_success_at: string | null; ndrs_imported: number; import_done: boolean; pages_left: number | null };
+  tms: { calls: number; max: number; window_s: number; paused_until: string | null };
+  llm: { model: string; off: 'credit' | 'cap' | 'paused' | null; failures_last_hour: number; cost_today_inr: number; cap_inr: number };
+  possible_address_leaks: number;
+  tms_change_policy: Policy;
+};
+export type BrandSettings = {
+  auto_contact: boolean; tone: 'friendly' | 'formal'; allowed_actions: string[]; languages: string[]; remind_after_min: number; handoff_after_min: number;
+};
+export type Brand = { key: string; name: string } & BrandSettings;
 
 export type ActionBody =
   | { kind: 'reattempt'; date: string; slot: Slot; note?: string; replace?: boolean }
@@ -73,6 +92,7 @@ const OPS = { 'x-requested-with': 'ops' };
 const read = <T>(url: string) => call<T>('GET', `/api/ops${url}`, undefined, 30_000, OPS);
 // A change may wait for the TMS up to the server's own limit of 25 seconds.
 const change = <T>(url: string, body?: unknown) => call<T>('POST', `/api/ops${url}`, body, 40_000, OPS);
+const put = <T>(url: string, body: unknown) => call<T>('PUT', `/api/ops${url}`, body, 30_000, OPS);
 const chat = (id: string) => `/conversations/${id}`;
 
 export const opsApi = {
@@ -89,6 +109,11 @@ export const opsApi = {
   problems: (query: string) => read<Problems>(`/writes?${query}`),
   settle: (writeId: string, inTms: boolean, note: string) => change<{ status: string }>(`/writes/${writeId}/settle`, { in_tms: inTms, note }),
   metrics: (query: string) => read<Metrics>(`/metrics?${query}`),
+  notContacted: (query: string) => read<NotContactedPage>(`/shipments?${query}`),
+  startChat: (shipmentId: string) => change<{ conversation_id: string }>(`/shipments/${shipmentId}/start`),
+  status: () => read<Status>('/status'),
+  saveBrand: (key: string, settings: BrandSettings) => put<BrandSettings>(`/brands/${encodeURIComponent(key)}`, settings),
+  savePolicy: (policy: Policy) => put<Policy>('/settings/tms-change-policy', policy),
   takeOver: (id: string) => change<{ mode: string }>(`${chat(id)}/takeover`),
   handBack: (id: string) => change<{ state: string }>(`${chat(id)}/release`),
   send: (id: string, text: string) => change<{ seq: number }>(`${chat(id)}/messages`, { text }),

@@ -88,3 +88,18 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
     </div>
   );
 }
+
+export function Pager({ page, shown, onPage }: { page: { total: number; page: number; per_page: number }; shown: number; onPage: (page: number) => void }) {
+  const first = (page.page - 1) * page.per_page + 1;
+  return (
+    <>
+      <span className="tabular-nums">{shown ? `${first} to ${first + shown - 1} of ${page.total}` : `${page.total} in all`}</span>
+      {page.total > page.per_page && (
+        <span className="ml-auto flex gap-2">
+          <Button disabled={page.page === 1} onClick={() => onPage(page.page - 1)}>Previous</Button>
+          <Button disabled={page.page * page.per_page >= page.total} onClick={() => onPage(page.page + 1)}>Next</Button>
+        </span>
+      )}
+    </>
+  );
+}

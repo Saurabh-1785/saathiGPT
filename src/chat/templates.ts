@@ -3,7 +3,8 @@ import { addDays } from '../clock.ts';
 import type { Slot } from '../rules/dates.ts';
 import { cityIn } from '../read/words.ts';
 import { cleanFilledValue } from '../rules/outgoing.ts';
-import { ADDRESS_PROBLEM, MULTI_LINE, PAGE_TEXT, PARTS, TEXT } from './template-text.ts';
+import { PAGE_TEXT } from './page-text.ts';
+import { ADDRESS_PROBLEM, MULTI_LINE, PARTS, TEXT } from './template-text.ts';
 
 export { ADDRESS_PROBLEM, MULTI_LINE, PAGE_TEXT, PARTS, TEXT };
 

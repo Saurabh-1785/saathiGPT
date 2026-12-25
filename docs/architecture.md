@@ -118,3 +118,15 @@ A chat that starts opted out gets no message, so it has no first message time an
 
 **25 December. Settled by a person.** "It is not in the TMS" makes the write `rejected`, the same status as a refusal; the page tells them apart by the timeline event with the person's name.
 `GET /api/ops/writes` holds the whole write id, because settling needs it; the page shows only the last 8 characters.
+
+**25 December. The home page shows the demo sign-in.** `GET /api/home` reads `DEMO_EMAIL` and `DEMO_PASSWORD` from the environment, so both must also be set on the live app; without them the page says "Not set on this server".
+It is public on purpose, for an account that cannot see phone numbers or change settings, and it never shows the account named in `ADMIN_EMAIL`.
+
+**25 December. Not contacted.** The list holds our own shipments whose newest NDR is open and never had a chat; an NDR the TMS closed needs nobody.
+Next to the three reasons of section 10.5 there is a fourth, "Waiting for the next check", for one that passes every gate, such as after its brand was switched on.
+
+**25 December. Status.** Every number but two comes from memory and starts again with the app; the address leaks are counted from the timeline (`possible_address_leak` in `message_read`), so a deploy does not lose them.
+The page reloads with the version like every other page and has a Refresh button, because calls and pauses pass without a change.
+
+**25 December. One text for the opening.** `src/chat/opening.ts` makes the first message for the engine and for the preview on the Brands page, so the preview is always what the customer gets.
+The chat page's own words moved to `src/chat/page-text.ts`, so customers do not download the console's templates.

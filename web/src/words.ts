@@ -59,6 +59,14 @@ export const REASON: Record<string, string> = {
   OTHER: 'Other reason',
 };
 
+// Why nobody was contacted (section 10.5), and what the desk can do about it.
+export const NOT_CONTACTED: Record<string, { label: string; note: string }> = {
+  not_pilot: { label: 'Not a pilot brand', note: 'This brand is not contacted automatically' },
+  limit: { label: 'Open-chat limit reached', note: 'Only for deliveries of the first import' },
+  opted_out: { label: 'Opted out', note: 'Said STOP. Cannot be contacted.' },
+  waiting: { label: 'Waiting for the next check', note: 'Starts by itself within 6 hours' },
+};
+
 export const LANGUAGE: Record<string, string> = { en: 'English', hinglish: 'Hinglish', hi: 'Hindi', ta: 'Tamil' };
 export const OUTCOME: Record<string, string> = {
   reattempt: 'Re-attempt', address_updated: 'Address updated', prepaid: 'Prepaid', rto: 'RTO', opted_out: 'Opted out', none: 'No outcome yet',

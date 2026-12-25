@@ -10,7 +10,7 @@ import { hostname } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createEngine } from './chat/engine.ts';
-import { fixClock, istDate } from './clock.ts';
+import { fixClock, istDate, now } from './clock.ts';
 import { type Config, ConfigError, loadConfig } from './config.ts';
 import { createCipher, createPhoneHasher } from './crypto.ts';
 import { connect, type Db, watchChanges } from './db/client.ts';
@@ -27,6 +27,7 @@ import { errorHandling } from './routes/errors.ts';
 import { evalRoutes } from './routes/eval.ts';
 import { pageHeaders } from './routes/headers.ts';
 import { healthRoutes } from './routes/health.ts';
+import { homeRoutes } from './routes/home.ts';
 import { opsRoutes } from './routes/ops.ts';
 import { consoleHealth } from './routes/ops-read.ts';
 import { staticRoutes } from './routes/static.ts';
@@ -79,6 +80,28 @@ export function createServices(o: { config: Config; db: Db; tmsFetch?: typeof fe
   });
   const ownTenant = () => tenants.forKey(config.TMS_API_KEY);
   let ownTenantId: string | null = null;
+  const startedAt = now();
+  let lastWebhookAt: Date | null = null;
+
+  // The Status page's numbers that are in memory (section 10.9).
+  function status() {
+    const s = sync.status();
+    const { limiter } = ownTenant();
+    const l = llm?.status();
+    const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+    return {
+      started_at: startedAt,
+      sync: {
+        on: s.startedAt !== null, last_webhook_at: lastWebhookAt, last_success_at: iso(s.lastSuccessAt),
+        ndrs_imported: s.imported, import_done: s.importDone, pages_left: s.pagesLeft,
+      },
+      tms: { calls: limiter.sentInWindow(), max: config.TMS_WINDOW_MAX, window_s: config.TMS_WINDOW_MS / 1000, paused_until: iso(limiter.pauseEnds()) },
+      llm: {
+        model: config.LLM_MODEL, off: l?.off ?? null, failures_last_hour: l?.failuresLastHour ?? 0,
+        cost_today_inr: Math.round((l?.spentTodayInr ?? 0) * 100) / 100, cap_inr: config.LLM_DAILY_CAP_INR,
+      },
+    };
+  }
 
   // Once the database answers: migrations under a lock, our own tenant, today's LLM spending.
   // If it fails, the next request tries again; nothing retries on a timer (rule 9).
@@ -149,15 +172,19 @@ export function createServices(o: { config: Config; db: Db; tmsFetch?: typeof fe
     ops: {
       db, engine, sync, tms, tenantFor: tenants.tenantFor, cipher, sessions, ready, syncReady,
       health: () => consoleHealth({ sync: sync.status(), keyRejectedAt: ownTenant().rejectedAt ?? null, llmOff: llm?.status().off ?? null }),
-      closes, goLiveAt: new Date(config.GO_LIVE_AT), messagePriceInr: config.WA_MESSAGE_PRICE_INR,
+      status, maxAutoOpen: config.MAX_AUTO_OPEN, closes, goLiveAt: new Date(config.GO_LIVE_AT), messagePriceInr: config.WA_MESSAGE_PRICE_INR,
       demoTools: config.DEMO_TOOLS_ENABLED, deadlineMs: config.CHAT_DEADLINE_MS,
     },
     chat: { db, engine, deadlineMs: config.CHAT_DEADLINE_MS, ready },
     demo: { enabled: config.DEMO_PAGE_ENABLED, db, tms, ownTenant, sync, deadlineMs: config.CHAT_DEADLINE_MS, ready: syncReady },
     webhook: {
       secret: config.TMS_WEBHOOK_SECRET,
-      onHint: (body: unknown) => sync.later(() => syncReady().then(() => sync.hint(body))),
+      onHint: (body: unknown) => {
+        lastWebhookAt = now();
+        sync.later(() => syncReady().then(() => sync.hint(body)));
+      },
     },
+    home: { demoPage: config.DEMO_PAGE_ENABLED, demoEmail: config.DEMO_EMAIL, demoPassword: config.DEMO_PASSWORD, adminEmail: config.ADMIN_EMAIL },
     trustedProxies: config.TRUSTED_PROXY_HOPS,
     webRoot: resolve('dist/web'),
     hooks: {
@@ -192,6 +219,7 @@ export function buildServer(services?: Services) {
   app.register(async (scope) => authRoutes(scope, services.auth));
   app.register(async (scope) => opsRoutes(scope, services.ops));
   webhookRoutes(app, services.webhook);
+  homeRoutes(app, services.home);
   staticRoutes(app, { root: services.webRoot, demoEnabled: services.demo.enabled });
   return app;
 }

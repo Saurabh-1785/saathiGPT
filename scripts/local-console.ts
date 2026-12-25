@@ -30,6 +30,7 @@ const config = loadConfig({
   TMS_BASE_URL: 'https://tms.test', TMS_API_KEY: KEY, TMS_WEBHOOK_SECRET: 'w'.repeat(40),
   ENCRYPTION_KEY: key32(), PHONE_HASH_KEY: key32(), SESSION_SECRET: key32(),
   EVAL_HOOKS_ENABLED: 'true', SHARED_TEST_PHONES: '9000000000', LLM_MODEL: 'off', CHAT_DEADLINE_MS: '9000',
+  DEMO_EMAIL: 'judge@local.test', DEMO_PASSWORD: PASSWORD, MAX_AUTO_OPEN: '20',
   GO_LIVE_AT: new Date(now().getTime() - 5 * 3600_000).toISOString(),
   // The fake TMS has no limit, and the first poll waits until the chats are there.
   TMS_WINDOW_MAX: '100000', TMS_POLL_SHARE: '1000', POLL_START_DELAY_S: '45',
@@ -70,12 +71,12 @@ const REMARK: Record<string, string> = {
 type Options = { reason?: string; language?: 'en' | 'hi' | 'ta' | null; brand?: string; city?: string; source?: 'live' | 'demo' | 'eval' };
 let made = 0;
 
-async function chat(minutesAgo: number, o: Options, talk: (c: Chat) => Promise<unknown>): Promise<Chat> {
+async function chat(minutesAgo: number, o: Options, talk: (c: Chat) => Promise<unknown>, phone?: string): Promise<Chat> {
   const n = made++;
   const reason = o.reason ?? 'CUSTOMER_NOT_REACHABLE';
   const { open: _open, ...ndr } = fake.addNdr(KEY, {
     name: NAMES[n % NAMES.length]!, reason, remark: REMARK[reason]!, language: o.language === undefined ? 'en' : o.language,
-    brand: o.brand ?? ['boAt', 'Mamaearth', 'Wakefit'][n % 3]!, cod: 299 + n * 50, city: o.city ?? 'Mumbai',
+    brand: o.brand ?? ['boAt', 'Mamaearth', 'Wakefit'][n % 3]!, cod: 299 + n * 50, city: o.city ?? 'Mumbai', ...(phone ? { phone } : {}),
   });
   const ids = await services.hooks.ingest(tenant!.id, ndr as Parameters<typeof services.hooks.ingest>[1]);
   const { conversationId: id } = await engine.startConversation({ tenantId: tenant!.id, ...ids, source: o.source ?? 'live' });
@@ -146,6 +147,18 @@ for (const [i, reason] of ['CUSTOMER_NOT_REACHABLE', 'ADDRESS_ISSUE', 'FUTURE_DE
 fake.failBefore(100_000, 'reattempt');
 named.write_pending = await chat(3, {}, async (c) => { await c.say('Monday evening'); await c.say('yes', 6500); });
 named.held_write_running = await chat(6, {}, taken(meera!, async (c) => { await c.say('Monday morning'); await c.say('yes', 6500); }));
+// Failed deliveries nobody was contacted about: another brand, the open-chat limit, and a customer who said STOP.
+const stopPhone = '9000077777';
+await chat(400, {}, async (c) => { await c.say('STOP'); }, stopPhone);
+for (let n = 0; n < 60; n++) {
+  const reasons = Object.keys(REMARK);
+  const reason = reasons[n % reasons.length]!;
+  const { open: _open, ...ndr } = fake.addNdr(KEY, {
+    name: NAMES[(n * 5) % NAMES.length]!, reason, remark: REMARK[reason]!, brand: n % 4 === 1 ? 'boAt' : ['Zen Home', 'Lenskart Demo'][n % 2]!, ...(n % 15 === 2 ? { phone: stopPhone } : {}),
+  });
+  const ids = await services.hooks.ingest(tenant!.id, ndr as Parameters<typeof services.hooks.ingest>[1]);
+  await db`update ndrs set first_import = true, attempted_at = ${now()}::timestamptz - ${`${40 + n * 47} minutes`}::interval where id = ${ids.ndrId}`;
+}
 // LLM_MODEL is off here, so a few cost rows are made up for the metrics page.
 await db`insert into llm_calls (conversation_id, message_id, provider, model, prompt_version, cost_inr, latency_ms, result)
   select conversation_id, id, 'fake', 'made-up', 'v1', 0.012, 900, 'ok' from messages where sender = 'customer' and id % 3 = 0`;

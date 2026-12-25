@@ -54,6 +54,11 @@ export class Limiter {
     return this.sent.length;
   }
 
+  // While a 429 pause runs, when it ends.
+  pauseEnds(): number | null {
+    return this.pausedUntil > now().getTime() ? this.pausedUntil : null;
+  }
+
   private forget(t: number): void {
     while (this.sent.length && this.sent[0]!.at <= t - this.opts.windowMs) this.sent.shift();
   }

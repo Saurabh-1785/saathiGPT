@@ -1,4 +1,4 @@
-// The console's addresses: /ops, /ops/conversations/{id}, /ops/tms-problems and /ops/metrics. A few lines instead of a router package.
+// The console's addresses: /ops, /ops/conversations/{id} and one per other page. A few lines instead of a router package.
 import { type MouseEvent, useSyncExternalStore } from 'react';
 
 const listeners = new Set<() => void>();

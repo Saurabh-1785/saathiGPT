@@ -3,6 +3,7 @@
 // last 8 characters of its Idempotency-Key.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import pkg from '../../package.json' with { type: 'json' };
 import type { Engine } from '../chat/engine.ts';
 import { replyLanguage } from '../chat/language.ts';
 import { missingDetails, RTO_REASON } from '../chat/proposals.ts';
@@ -11,11 +12,11 @@ import { type Lang, LANGS, render, type TemplateKey } from '../chat/templates.ts
 import { addDays, istDate, now } from '../clock.ts';
 import type { Db } from '../db/client.ts';
 import * as q from '../db/queries.ts';
-import { currentVersion } from '../live.ts';
+import { currentVersion, perVersion } from '../live.ts';
 import { maskPhones } from '../read/mask.ts';
 import { isSlotOpen, type SlotCloses, SLOTS, validDays } from '../rules/dates.ts';
 import type { OpsUser } from '../session.ts';
-import { activeNow } from '../write/policy.ts';
+import { activeNow, type ChangePolicy, DEFAULT_POLICY } from '../write/policy.ts';
 import { ApiError } from './errors.ts';
 import { createMetrics } from './ops-metrics.ts';
 import { idOf, parsed } from './ops.ts';
@@ -31,6 +32,10 @@ export type ReadingDeps = {
   closes: SlotCloses;
   // DEMO_TOOLS_ENABLED
   demoTools: boolean;
+  // The numbers of the Status page that are in memory.
+  status: () => object;
+  // MAX_AUTO_OPEN
+  maxAutoOpen: number;
   // GO_LIVE_AT and WA_MESSAGE_PRICE_INR, for the metrics.
   goLiveAt: Date;
   messagePriceInr: number;
@@ -77,6 +82,16 @@ const WritesQuery = z.strictObject({
   per_page: z.coerce.number().int().min(1).max(PER_PAGE).default(PER_PAGE),
 });
 
+const ShipmentsQuery = z.strictObject({
+  // The only list of shipments there is.
+  contacted: z.literal('false'),
+  brand: z.string().max(100).optional(),
+  reason: z.enum(REASONS).optional(),
+  why: z.enum(['opted_out', 'not_pilot', 'limit', 'waiting']).optional(),
+  page: z.coerce.number().int().min(1).max(100_000).default(1),
+  per_page: z.coerce.number().int().min(1).max(PER_PAGE).default(PER_PAGE),
+});
+
 const DAYS_SHOWN = 7;
 const MetricsQuery = z.strictObject({
   from: z.iso.date().optional(),
@@ -109,22 +124,11 @@ const APPROVED: { key: TemplateKey; label: string }[] = [
 ];
 
 export function readingRoutes(app: FastifyInstance, d: ReadingDeps, userOf: (req: FastifyRequest) => OpsUser): void {
-  // The count is read once per version, so consoles that only wait never touch the database (rule 9).
-  let counted: { version: number; count: Promise<number> } | null = null;
-  async function needsPerson(version: number): Promise<number> {
-    if (counted?.version !== version) {
-      const mine = { version, count: q.needsPersonCount(d.db) };
-      counted = mine;
-      mine.count.catch(() => {
-        if (counted === mine) counted = null;
-      });
-    }
-    return counted!.count;
-  }
+  const needsPerson = perVersion(() => q.needsPersonCount(d.db));
 
   app.get('/api/ops/version', async () => {
     const version = currentVersion();
-    return { version, needs_human: await needsPerson(version), ...d.health() };
+    return { version, needs_human: await needsPerson(), ...d.health() };
   });
 
   app.get('/api/ops/conversations', async (req) => {
@@ -225,6 +229,25 @@ export function readingRoutes(app: FastifyInstance, d: ReadingDeps, userOf: (req
       })),
     };
   });
+
+  app.get('/api/ops/shipments', async (req) => {
+    const f = parsed(ShipmentsQuery, req.query);
+    const { total, rows } = await q.notContacted(d.db, {
+      maxOpen: d.maxAutoOpen, brand: f.brand || null, reason: f.reason ?? null, why: f.why ?? null, limit: f.per_page, offset: (f.page - 1) * f.per_page,
+    });
+    return {
+      total, page: f.page, per_page: f.per_page,
+      shipments: rows.map(({ id, awb, brand, customer_name, reason_code, courier_remark, attempt_no, attempted_at, why }) => ({
+        id, awb, brand, customer: shortName(customer_name), reason_code, remark: courier_remark, attempt_no, attempted_at, why,
+      })),
+    };
+  });
+
+  const saved = perVersion(async () => ({
+    possible_address_leaks: await q.possibleAddressLeaks(d.db),
+    tms_change_policy: { ...DEFAULT_POLICY, ...(await q.getSetting<Partial<ChangePolicy>>(d.db, 'tms_change_policy')) },
+  }));
+  app.get('/api/ops/status', async () => ({ version: pkg.version, ...d.status(), ...(await saved()) }));
 
   const metrics = createMetrics(d);
   app.get('/api/ops/metrics', async (req) => {

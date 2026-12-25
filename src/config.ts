@@ -85,6 +85,10 @@ const schema = z
     SLOT_CLOSE_AFTERNOON: int.max(23).default(12),
     SLOT_CLOSE_EVENING: int.max(23).default(16),
     WA_MESSAGE_PRICE_INR: z.coerce.number().nonnegative().default(0.1357),
+    // The judges' sign-in, shown on the home page. ADMIN_EMAIL is read only to never show that account.
+    DEMO_EMAIL: z.string().default(''),
+    DEMO_PASSWORD: z.string().default(''),
+    ADMIN_EMAIL: z.string().default(''),
     DEMO_PAGE_ENABLED: bool.default(true),
     DEMO_TOOLS_ENABLED: bool.default(true),
     LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),

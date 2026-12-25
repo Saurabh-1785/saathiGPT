@@ -67,6 +67,8 @@ export function createSync(d: SyncDeps) {
   // For the console's sync status and its red banner (section 10.1).
   let startedAt: number | null = null;
   let lastSuccessAt: number | null = null;
+  // Of the first import; null until a page has been read since the start.
+  let pagesLeft: number | null = null;
 
   function me(): { tenantId: string; tenant: TmsTenant } {
     if (!own) throw new Error('sync is not loaded');
@@ -126,11 +128,12 @@ export function createSync(d: SyncDeps) {
   async function firstImport(): Promise<void> {
     const { tenantId, tenant } = me();
     if (importDone) return;
-    await d.tms.listOpenNdrs(tenant, nextPage, async (page, rows, next) => {
+    await d.tms.listOpenNdrs(tenant, nextPage, async (page, rows, next, total) => {
       await saveAll(rows, d.maxAutoOpen);
       if (rows.length) lastPage = page;
       nextPage = next ?? page;
       importDone = next === null;
+      pagesLeft = next === null ? 0 : Math.max(1, Math.ceil(total / PAGE_SIZE) - page);
       await q.saveImportPage(d.db, tenantId, nextPage, importDone);
     }, POLL);
   }
@@ -256,7 +259,7 @@ export function createSync(d: SyncDeps) {
     },
 
     // From memory. `startedAt` is null while nothing polls (SYNC_ENABLED=false, or not started yet).
-    status: () => ({ startedAt, lastSuccessAt }),
+    status: () => ({ startedAt, lastSuccessAt, imported: known.size, importDone, pagesLeft: importDone ? 0 : pagesLeft }),
 
     stop(): void {
       stopped = true;
