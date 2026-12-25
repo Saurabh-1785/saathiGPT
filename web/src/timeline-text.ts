@@ -10,7 +10,7 @@ const HOW: Record<string, string> = { poll: 'Found by the regular check of the T
 const INTENT: Record<string, string> = {
   confirm_yes: 'yes', confirm_no: 'no', reschedule: 'wants a day or time', pay_online: 'wants to pay online', refuse: 'does not want the parcel',
   fix_address: 'gives an address', wants_delivery: 'wants the delivery', opt_out: 'stop messages', stop_or_cancel_unclear: 'stop messages, or cancel the parcel', want_human: 'wants a person', ask_money: 'asks for money off or back',
-  already_received: 'says it arrived', courier_never_came: 'says the courier never came', ask_order: 'asks which order', off_topic: 'off topic', abuse: 'abuse', greeting: 'greeting', unclear: 'unclear',
+  already_received: 'says it arrived', courier_never_came: 'says the courier never came', ask_order: 'asks which order', off_topic: 'off topic', abuse: 'abuse', greeting: 'greeting', unclear: 'unclear', ask_bot: 'asks if this is a bot',
 };
 
 function botMessage(key: string): string {
@@ -19,7 +19,8 @@ function botMessage(key: string): string {
   if (key.includes('confirm.')) return 'Bot asked for a yes';
   if (key.startsWith('done.')) return 'Bot told the customer it is done';
   if (key === 'write.noted') return 'Bot said it is noted, not confirmed yet';
-  if (key === 'handoff.customer') return 'Bot said the team will reply';
+  if (key === 'reply.are_you_a_bot') return 'Bot said it is an automated assistant';
+  if (key.endsWith('handoff.customer')) return 'Bot said the team will reply';
   if (key === 'stop.done') return 'Bot confirmed that messages stop';
   return key.startsWith('ask.') || key.startsWith('pin.') || key === 'open_question' ? 'Bot asked' : 'Bot replied';
 }

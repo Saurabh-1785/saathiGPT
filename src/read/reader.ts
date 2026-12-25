@@ -1,5 +1,6 @@
 // Reads one customer message (section 7.1). Only this file decides whether text may go to the LLM.
 //   1. STOP rules: opt out or ask. No LLM.
+//      Then "are you a bot?" is found in code and cut out (section 11.6). The rows below read the rest.
 //   2. The address detector finds something: the local reader handles the whole message. No LLM.
 //   3. The chat waits for an address part: local reader. No LLM.
 //   4. Plain yes, no, HELP or a bare slot word: handled in code. No LLM.
@@ -9,6 +10,7 @@
 import type { LlmAnswer, LlmCall } from '../llm/client.ts';
 import type { PromptFacts } from '../llm/prompt.v1.ts';
 import { detectAddress, type ParsedAddress } from './address.ts';
+import { withoutBotQuestion } from './bot-question.ts';
 import { onlyKnownWords, readLocal } from './local.ts';
 import { maskText, type MaskedText } from './mask.ts';
 import { checkStop, type StopResult } from './stop.ts';
@@ -17,7 +19,9 @@ import * as W from './words.ts';
 export type Intent =
   | 'confirm_yes' | 'confirm_no' | 'reschedule' | 'wants_delivery' | 'fix_address' | 'pay_online' | 'refuse'
   | 'opt_out' | 'stop_or_cancel_unclear' | 'ask_money' | 'want_human' | 'already_received' | 'courier_never_came'
-  | 'ask_order' | 'abuse' | 'off_topic' | 'greeting' | 'unclear';
+  | 'ask_order' | 'abuse' | 'off_topic' | 'greeting' | 'unclear'
+  // Only from code, never from the LLM.
+  | 'ask_bot';
 
 export type Weekday = 'sunday' | 'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday';
 
@@ -57,6 +61,8 @@ export type Read = {
   hasAddress: boolean;
   // The LLM said an address was there that the detector missed (the console counts these).
   possibleAddressLeak: boolean;
+  // The message without "are you a bot?"; the whole message when it does not ask that.
+  rest: string;
   // For messages.body_masked.
   masked: MaskedText;
   result: ReadResult;
@@ -142,9 +148,31 @@ function llmStop(r: ReadResult): StopResult {
 export async function readMessage(text: string, ctx: ReadContext, llm: LlmReader | null): Promise<Read> {
   const masked = maskText(text, ctx.customerNames);
   const normal = W.normalize(text);
+  const rest = withoutBotQuestion(normal);
+  if (rest === null) return { ...(await readRest(normal, masked, ctx, llm)), rest: text };
+
+  // STOP comes first: it is looked for in the whole message, and in the rest ("are you a bot? stop").
+  const stops = checkStop(normal) !== 'none';
+  // While the bot waits for a landmark it takes any words for one. Next to this question only real parts count.
+  const field = ctx.pendingField === 'landmark' || ctx.pendingField === 'line1' ? 'address' : ctx.pendingField;
+  const read = stops ? await readRest(normal, masked, ctx, llm)
+    : rest === '' ? nothingElse(masked)
+    : await readRest(rest, maskText(rest, ctx.customerNames), { ...ctx, pendingField: field }, llm);
+  // Beside the question a yes is no longer a plain yes, so it never confirms anything (section 8.1).
+  const intents: Intent[] = read.stop === 'opt_out' ? read.result.intents : ['ask_bot', ...read.result.intents];
+  return { ...read, masked, rest, result: { ...read.result, intents } };
+}
+
+function nothingElse(masked: MaskedText): Omit<Read, 'rest'> {
+  const result: ReadResult = { source: 'code', language: 'unclear', intents: [], day: { type: 'none' }, slot: 'none', rtoReason: 'none', confidence: 'high' };
+  return { route: 'code', stop: 'none', hasAddress: false, possibleAddressLeak: false, masked, llmCall: null, result };
+}
+
+// `masked` is all that may leave our server.
+async function readRest(normal: string, masked: MaskedText, ctx: ReadContext, llm: LlmReader | null): Promise<Omit<Read, 'rest'>> {
   const detected = detectAddress(normal);
   const localResult = () => readLocal(normal, { pendingField: ctx.pendingField, addressChat: ctx.addressChat });
-  const local = (hasAddress: boolean, leak = false, llmCall: LlmCall | null = null, result = localResult()): Read => ({
+  const local = (hasAddress: boolean, leak = false, llmCall: LlmCall | null = null, result = localResult()): Omit<Read, 'rest'> => ({
     route: 'local', stop: 'none', hasAddress, possibleAddressLeak: leak, masked, llmCall, result,
   });
 

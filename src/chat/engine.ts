@@ -51,6 +51,8 @@ const OPEN = new Set(['queued', 'sending', 'unknown']);
 const NO_TIMER = { nextAction: null, nextActionAt: null } as const;
 const REQUEST = new Set(['reschedule', 'pay_online', 'refuse', 'fix_address', 'wants_delivery']);
 const DELIVERY = new Set(['reschedule', 'pay_online', 'fix_address', 'wants_delivery']);
+// Next to "are you a bot?" these ask for nothing more: the bot answers and repeats its open question.
+const NOTHING_MORE = new Set(['ask_bot', 'unclear', 'greeting', 'off_topic', 'confirm_yes', 'confirm_no']);
 const MESSAGES_WORD = /\b(?:messages?|msgs?|sms|texts?)\b|मैसेज|संदेश|செய்தி|மெசேஜ்/iu;
 const PARCEL_WORD = /\b(?:parcel|order|delivery|package)\b|पार्सल|ऑर्डर|பார்சல்|ஆர்டர்/iu;
 const OUTCOME: Record<string, string> = { reattempt: 'reattempt', address: 'address_updated', prepaid: 'prepaid', rto: 'rto' };
@@ -263,6 +265,39 @@ export function createEngine(deps: EngineDeps) {
     return sent;
   }
 
+  // ---------- "are you a bot?" (section 11.6) ----------
+
+  function asksMore(t: Turn, r: ReadResult, rest: string): boolean {
+    if (t.c.draft.stop_asked === 'cancel') return MESSAGES_WORD.test(rest) || PARCEL_WORD.test(rest) || r.intents.includes('refuse');
+    return r.address !== undefined || r.intents.some((x) => !NOTHING_MORE.has(x));
+  }
+
+  // Changes nothing: an open confirmation, a booking and the unclear count stay as they are.
+  function answerBotQuestion(t: Turn): void {
+    if (t.c.state === 'closed') return;
+    if (['opening_sent', 'reminded', 'needs_human'].includes(t.c.state)) {
+      move(t, 'collecting');
+      t.c.handoff_reason = null;
+    }
+    const asked = t.c.draft.stop_asked;
+    const open =
+      ['resolved', 'write_pending'].includes(t.c.state) ? ''
+        : asked === 'cancel' ? render('ask.stop_or_cancel', t.lang)
+        : asked === 'deliver' ? render('ask.stop_or_deliver', t.lang, { open_question: openQuestion(t) })
+        : openQuestion(t);
+    say(t, 'reply.are_you_a_bot', render('reply.are_you_a_bot', t.lang, { open_question: open }).trim());
+  }
+
+  // The message also asked for something: the answer goes in front of what the bot says to that, which
+  // brings the one question. Before a hand-off the HELP hint is left out, because the team has it already.
+  function answerBotFirst(t: Turn): void {
+    const first = t.out[0];
+    if (!first || first.key === 'reply.are_you_a_bot') return;
+    const answer = render('reply.are_you_a_bot', t.lang, { open_question: '' }).trim();
+    first.text = `${first.key === 'handoff.customer' ? sentences(answer)[0] : answer} ${first.text}`;
+    first.key = `reply.are_you_a_bot+${first.key}`;
+  }
+
   // ---------- one customer message ----------
 
   // Section 8.8: a change after a booking starts from what the TMS holds now; only the part the
@@ -353,6 +388,9 @@ export function createEngine(deps: EngineDeps) {
       say(t, 'ask.stop_or_cancel', render('ask.stop_or_cancel', t.lang));
       return;
     }
+
+    // A chat that waits for the team stays quiet, as for any other message (section 5.2, row 31).
+    if (i.includes('ask_bot') && !asksMore(t, r, text) && (t.c.state !== 'needs_human' || t.c.handoff_reason === 'no_reply')) return answerBotQuestion(t);
 
     if (d.stop_asked === 'cancel') {
       delete t.c.draft.stop_asked;
@@ -574,7 +612,8 @@ export function createEngine(deps: EngineDeps) {
       // Human mode: only a clear STOP acts (section 3.2, step 4).
       if (c.mode === 'human') return { messages: [] };
 
-      await route(t, read, text);
+      await route(t, read, read.rest);
+      if (read.result.intents.includes('ask_bot') && !t.finished) answerBotFirst(t);
       if (t.finished) return { messages: t.out.map((o) => o.text) };
       return { messages: await finish(t) };
     });

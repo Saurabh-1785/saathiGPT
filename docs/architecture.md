@@ -130,3 +130,6 @@ The page reloads with the version like every other page and has a Refresh button
 
 **25 December. One text for the opening.** `src/chat/opening.ts` makes the first message for the engine and for the preview on the Brands page, so the preview is always what the customer gets.
 The chat page's own words moved to `src/chat/page-text.ts`, so customers do not download the console's templates.
+
+**25 December. "Are you a bot?" (section 11.6).** `src/read/bot-question.ts` finds the question right after STOP and cuts it out; the rest is read as if sent alone, and the answer goes in front of the reply, so there is one question. "robot" counts only next to "you" or at the end of a question about "this", because a robot can be the parcel.
+A yes beside it confirms nothing: the confirmation is asked again, because "haan bot ho kya" is not a clear yes (rule 6). In a chat that waits for the team or is closed, the bot stays as quiet as for any other message.
