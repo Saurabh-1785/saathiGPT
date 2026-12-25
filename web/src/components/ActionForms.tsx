@@ -3,6 +3,7 @@
 import { type FormEvent, type ReactNode, useState } from 'react';
 import { type ActionBody, type Change, type Detail, opsApi, type Slot } from '../ops-api.ts';
 import { linkTo } from '../router.ts';
+import { leaveQuestion } from '../takeover-text.ts';
 import { useChange, useChanging } from '../use-change.ts';
 import { changeText, dayText, slotText } from '../words.ts';
 import { Button, FIELD, Problem, problemText } from './ui.tsx';
@@ -168,14 +169,16 @@ function RtoForm({ chat, onDone, onCancel }: FormProps) {
 
 function CloseForm({ chat, onDone, onCancel }: FormProps) {
   const [note, setNote] = useState('');
+  const question = leaveQuestion(chat, 'Close the chat');
   const close = useChange(chat.id, () => opsApi.close(chat.id, note.trim()), () => onDone('The chat is closed.'));
   return (
     <form onSubmit={(e) => { e.preventDefault(); close.mutate(undefined); }} className="space-y-3">
+      {question && <Problem>{question}</Problem>}
       <label className="block font-semibold">
         Why do you close it?
         <input required maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} className={`${FIELD} mt-1 font-normal`} />
       </label>
-      <Submit chat={chat} pending={close.isPending} label="Close chat" error={close.error} onCancel={onCancel} disabled={!note.trim()} />
+      <Submit chat={chat} pending={close.isPending} label={question ? 'Close anyway' : 'Close chat'} error={close.error} onCancel={onCancel} disabled={!note.trim()} />
     </form>
   );
 }

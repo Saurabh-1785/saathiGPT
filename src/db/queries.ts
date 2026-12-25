@@ -1046,11 +1046,16 @@ export async function opsConversation(db: Db, conversationId: string) {
     shipment_id: string; awb: string; customer_name: string; phone_masked: string | null; line1: string; landmark: string | null; city: string; pincode: string;
     item_name: string | null; cod_amount: number | null; payment_mode: string;
     brand: string; allowed_actions: string[]; reason_code: string; courier_remark: string | null; attempt_no: number; attempted_at: Date;
+    unchanged_since_takeover: boolean;
   }>`
     select c.id, c.state, c.mode, c.assigned_to, u.name as holder, c.reply_language, c.source, c.outcome, c.handoff_reason, c.close_reason,
       c.draft, c.chat_token, c.next_action, c.next_action_at,
       s.id as shipment_id, s.awb, s.customer_name, s.phone_masked, s.line1, s.landmark, s.city, s.pincode, s.item_name, s.cod_amount, s.payment_mode,
-      b.name as brand, b.allowed_actions, n.reason_code, n.courier_remark, n.attempt_no::int as attempt_no, n.attempted_at
+      b.name as brand, b.allowed_actions, n.reason_code, n.courier_remark, n.attempt_no::int as attempt_no, n.attempted_at,
+      c.mode = 'human' and not exists (
+        select 1 from tms_writes w where w.shipment_id = c.shipment_id and w.kind <> 'opt_out' and w.status = 'confirmed'
+          and w.finished_at > (select max(e.created_at) from shipment_events e
+            where e.shipment_id = c.shipment_id and e.conversation_id = c.id and e.type = 'human_took_over')) as unchanged_since_takeover
     from conversations c join shipments s on s.id = c.shipment_id join ndrs n on n.id = c.ndr_id join brands b on b.key = s.brand_key
     left join ops_users u on u.id = c.assigned_to
     where c.id = ${conversationId}`;
@@ -1151,19 +1156,22 @@ export async function metrics(db: Db, f: MetricsFilter, goLiveAt: Date, messageP
   return row!;
 }
 
-// The two splits metrics.sql does not return, over the same chats: outcomes, and how writes were confirmed.
+// The two splits metrics.sql does not return, over the same rows as there. Outcomes: one chat per NDR, the
+// same one. Confirmed writes: all chats of the NDR, like the messages and the cost, because all were sent.
 export async function metricsSplits(db: Db, f: MetricsFilter): Promise<{ what: 'outcome' | 'write'; name: string; n: number }[]> {
   return db<{ what: 'outcome' | 'write'; name: string; n: number }>`
-    with c as (
-      select c.id, c.outcome from conversations c join shipments s on s.id = c.shipment_id
+    with chats as (
+      select c.id, c.ndr_id, c.outcome, c.close_reason, c.first_message_at from conversations c join shipments s on s.id = c.shipment_id
       where c.first_message_at >= ${f.from} and c.first_message_at < ${f.to}
         and (${f.brand}::text is null or s.brand_key = ${f.brand}::text)
         and (${arrayText(f.sources)}::text[] is null or c.source = any (${arrayText(f.sources)}::text[]))
-        and c.close_reason is distinct from 'superseded'
+    ), c as (
+      select distinct on (ndr_id) * from chats where close_reason is distinct from 'superseded'
+      order by ndr_id, (outcome is not null) desc, first_message_at desc, id
     )
     select 'outcome' as what, outcome as name, count(*)::int as n from c where outcome is not null group by outcome
     union all
-    select 'write', w.confirmed_by, count(*)::int from tms_writes w join c on c.id = w.conversation_id where w.status = 'confirmed' group by w.confirmed_by`;
+    select 'write', w.confirmed_by, count(*)::int from tms_writes w join chats on chats.id = w.conversation_id where w.status = 'confirmed' group by w.confirmed_by`;
 }
 
 // ---------- setup (scripts/seed.ts) ----------

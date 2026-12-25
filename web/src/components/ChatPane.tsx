@@ -2,6 +2,7 @@
 import { type FormEvent, type KeyboardEvent, useRef, useState } from 'react';
 import { HttpError } from '../api.ts';
 import { type Detail, opsApi, type OpsMessage } from '../ops-api.ts';
+import { needsActionHint } from '../takeover-text.ts';
 import { useChange, useChanging } from '../use-change.ts';
 import { useScrolledToEnd } from '../use-scrolled-to-end.ts';
 import { LANGUAGE, say } from '../words.ts';
@@ -43,8 +44,11 @@ function ReplyBox({ chat }: { chat: Detail }) {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submit();
   };
 
+  const hint = needsActionHint(chat);
+
   return (
     <form onSubmit={submit} className="space-y-2">
+      {hint && <p className="font-semibold">{hint}</p>}
       {send.isError && (
         <Problem>
           {problemText(send.error)}

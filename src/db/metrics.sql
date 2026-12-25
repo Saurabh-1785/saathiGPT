@@ -1,17 +1,23 @@
 -- $1 from, $2 to, $3 brand key or null, $4 sources or null, $5 go-live time, $6 price per sent message in rupees
-with c as (
-  select c.id, c.outcome, c.state, c.first_message_at, c.resolved_at, c.last_customer_at, n.attempted_at
+with chats as (
+  select c.id, c.ndr_id, c.outcome, c.state, c.close_reason, c.first_message_at, c.resolved_at, c.last_customer_at,
+         n.attempted_at, min(c.first_message_at) over (partition by c.ndr_id) as first_contact_at
   from conversations c
   join ndrs n on n.id = c.ndr_id
   join shipments s on s.id = c.shipment_id
   where c.first_message_at >= $1 and c.first_message_at < $2
     and ($3::text is null or s.brand_key = $3)
     and ($4::text[] is null or c.source = any ($4))
-    and c.close_reason is distinct from 'superseded'
+), c as (
+  -- one row per NDR: the newest chat with an outcome, or the newest chat if none has one
+  select distinct on (ndr_id) *
+  from chats
+  where close_reason is distinct from 'superseded'
+  order by ndr_id, (outcome is not null) desc, first_message_at desc, id
 ), cost as (
-  select coalesce(sum(l.cost_inr), 0) as llm from llm_calls l join c on c.id = l.conversation_id
+  select coalesce(sum(l.cost_inr), 0) as llm from llm_calls l join chats on chats.id = l.conversation_id
 ), sent as (
-  select count(*) as n from messages m join c on c.id = m.conversation_id where m.sender in ('agent','human')
+  select count(*) as n from messages m join chats on chats.id = m.conversation_id where m.sender in ('agent','human')
 ), t as (
   select
     count(*)                                                                           as contacted,
@@ -26,7 +32,7 @@ with c as (
       filter (where resolved_at is not null)                                           as median_minutes_to_resolve,
     count(*) filter (where attempted_at >= $5)                                         as fresh_ndrs,
     count(*) filter (where attempted_at >= $5
-      and first_message_at - attempted_at <= interval '30 minutes')                    as fresh_within_30
+      and first_contact_at - attempted_at <= interval '30 minutes')                    as fresh_within_30
   from c
 )
 select t.*,

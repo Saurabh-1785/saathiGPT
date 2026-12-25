@@ -107,6 +107,12 @@ The approved replies leave out every `done.*` text, because only a confirmed wri
 **25 December. The metrics query.** `src/db/metrics.sql` is the query of section 10.7, unchanged; `npm run build` copies it next to the bundle.
 It returns neither the prepaid and address split nor how writes were confirmed, which 10.7 also asks for, so `metricsSplits` reads those over the same chats. The answer is kept in memory per filter until the version changes.
 
+**25 December. One parcel counts once.** Several chats of one NDR count as one: the newest with an outcome, or the newest if none has one, so a re-run never doubles a parcel or hides a rescue (the owner's decision, section 10.7).
+Messages, LLM cost and confirmed writes add up all chats of the NDR, superseded ones included, because all of them were sent.
+
+**25 December. Leaving a chat with nothing done.** In a real takeover a person promised Monday and booked nothing. Hand back and Close chat now ask first when the TMS has confirmed no change since the takeover, and the reply box says that a message books nothing.
+Only the page asks; the endpoints did not change. A write that is still open counts as nothing confirmed.
+
 **25 December. The outcome of a STOP.** `outcome = 'opted_out'` was never saved, so Opt-out % would always be 0; it is now saved at the STOP, but a booking the TMS confirmed before it keeps its own outcome, because the booking stays.
 A chat that starts opted out gets no message, so it has no first message time and does not count as contacted. Migration 0006 brings older chats in line.
 

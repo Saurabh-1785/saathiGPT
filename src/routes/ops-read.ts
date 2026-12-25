@@ -166,6 +166,7 @@ export function readingRoutes(app: FastifyInstance, d: ReadingDeps, userOf: (req
     const at = now();
     return {
       id, state: c.state, mode: c.mode, holder: c.holder, held_by_me: c.mode === 'human' && c.assigned_to === userOf(req).id,
+      unchanged_since_takeover: c.unchanged_since_takeover,
       language: c.reply_language, source: c.source, outcome: c.outcome, handoff_reason: c.handoff_reason, close_reason: c.close_reason,
       next_action: c.next_action, next_action_at: c.next_action_at, opted_out, chat_url: `/c/${c.chat_token}`,
       viewer: { phone_access: user?.phone_access ?? false, demo_tools: d.demoTools },

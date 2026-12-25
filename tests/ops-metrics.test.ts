@@ -22,13 +22,16 @@ type Known = {
   first: string | null; // '22T10:00', Indian time
   attempted?: string; resolvedAfterMin?: number; state?: string; outcome?: string; closeReason?: string; replied?: boolean;
   sent?: number; llm?: number; writes?: string[]; brand?: string; source?: 'live' | 'demo' | 'eval';
+  // Another chat for the parcel of this earlier row: a re-run.
+  again?: Parcel;
 };
+type Parcel = { shipmentId: string; ndrId: string };
 let made = 0;
-async function row(k: Known): Promise<void> {
+async function row(k: Known): Promise<Parcel> {
   const n = ++made;
   const { db, tenantId } = w;
-  const shipmentId = await q.insertShipment(db, { tenantId, awb: `AWB${n}`, brandKey: k.brand ?? 'boat', customerName: 'Test Customer', line1: 'Flat 1', city: 'Mumbai', pincode: '400001' });
-  const ndrId = await q.insertNdr(db, { tenantId, shipmentId, ndrId: `N${n}`, reasonCode: 'OTHER', attemptedAt: at(k.attempted ?? '15T09:00'), source: 'poll' });
+  const shipmentId = k.again?.shipmentId ?? await q.insertShipment(db, { tenantId, awb: `AWB${n}`, brandKey: k.brand ?? 'boat', customerName: 'Test Customer', line1: 'Flat 1', city: 'Mumbai', pincode: '400001' });
+  const ndrId = k.again?.ndrId ?? await q.insertNdr(db, { tenantId, shipmentId, ndrId: `N${n}`, reasonCode: 'OTHER', attemptedAt: at(k.attempted ?? '15T09:00'), source: 'poll' });
   const id = await q.insertConversation(db, { tenantId, shipmentId, ndrId: ndrId!, source: k.source ?? 'live', chatToken: `t${n}`, state: k.state ?? 'resolved', replyLanguage: 'en' });
   const first = k.first ? at(k.first) : null;
   await db`update conversations set first_message_at = ${first}, outcome = ${k.outcome ?? null}, close_reason = ${k.closeReason ?? null},
@@ -46,9 +49,11 @@ async function row(k: Known): Promise<void> {
       insert into tms_writes (tenant_id, shipment_id, conversation_id, proposal_id, kind, body, body_hash, status, confirmed_by, attempts)
       select ${tenantId}, ${shipmentId}, ${id}, p.id, 'reattempt', '{}', 'h', 'confirmed', ${by}, 1 from p`;
   }
+  return { shipmentId, ndrId: ndrId! };
 }
 
-// 7 chats count. 4 more must not: superseded, too old, too new, and one with no first message.
+// 7 parcels. The superseded chat is an earlier run of one of them: it is no parcel of its own, but its
+// messages, LLM cost and confirmed write are real. Not counted at all: too old, too new, no first message.
 async function knownRows(): Promise<void> {
   await row({ first: '22T10:00', attempted: '22T09:40', outcome: 'reattempt', resolvedAfterMin: 10, sent: 3, llm: 0.05, writes: ['response'] });
   await row({ first: '22T12:00', attempted: '22T11:00', outcome: 'reattempt', resolvedAfterMin: 30, sent: 2, llm: 0.03, writes: ['retry'] });
@@ -56,14 +61,17 @@ async function knownRows(): Promise<void> {
   await row({ first: '20T10:00', outcome: 'prepaid', resolvedAfterMin: 40, sent: 1, writes: ['human'], brand: 'mamaearth', source: 'demo' });
   // A booking, then an RTO: one chat, not rescued.
   await row({ first: '19T10:00', outcome: 'rto', resolvedAfterMin: 100, sent: 4, writes: ['response', 'response'] });
-  await row({ first: '18T10:00', state: 'needs_human', replied: false, sent: 2, source: 'eval' });
+  const twice = await row({ first: '18T09:00', state: 'closed', closeReason: 'superseded', sent: 5, llm: 0.1, writes: ['response'], source: 'eval' });
+  await row({ again: twice, first: '18T10:00', state: 'needs_human', replied: false, sent: 2, source: 'eval' });
   await row({ first: '17T00:00', state: 'opted_out', outcome: 'opted_out', sent: 2, writes: ['response'] });
 
-  await row({ first: '22T11:00', attempted: '22T10:50', state: 'closed', closeReason: 'superseded', outcome: 'reattempt', resolvedAfterMin: 1, sent: 5, llm: 9, writes: ['response'], source: 'eval' });
   await row({ first: '16T23:59', outcome: 'reattempt', resolvedAfterMin: 1, sent: 5, llm: 9, writes: ['response'] });
   await row({ first: '24T00:00', outcome: 'reattempt', resolvedAfterMin: 1, sent: 5, llm: 9, writes: ['response'] });
   await row({ first: null, state: 'opted_out', outcome: 'opted_out' });
 }
+
+// The database stamps the first message with the real time, not the test clock.
+const EVER = '?from=2020-01-01&to=2099-12-31';
 
 describe('GET /metrics', () => {
   it('every number, on rows counted by hand, for the last 7 days', async () => {
@@ -80,10 +88,10 @@ describe('GET /metrics', () => {
       needs_human: 1, needs_human_pct: 14.3,
       opted_out: 1, opted_out_pct: 14.3,
       by_outcome: { reattempt: 2, address_updated: 1, prepaid: 1, rto: 1 },
-      write_health: { response: 4, retry: 1, readback: 1, human: 1 },
-      messages_sent: 16, message_price_inr: 0.1357,
-      // (0.10 + 16 × 0.1357) ÷ 2 = 1.1356
-      cost_inr: { llm_total: 0.1, per_rescued_llm: 0.05, per_rescued_estimated_live: 1.14 },
+      write_health: { response: 5, retry: 1, readback: 1, human: 1 },
+      messages_sent: 21, message_price_inr: 0.1357,
+      // (0.20 + 21 × 0.1357) ÷ 2 = 1.52485
+      cost_inr: { llm_total: 0.2, per_rescued_llm: 0.1, per_rescued_estimated_live: 1.52 },
     });
   });
 
@@ -135,8 +143,50 @@ describe('GET /metrics', () => {
   });
 });
 
-// The database stamps the first message with the real time, not the test clock.
-const EVER = '?from=2020-01-01&to=2099-12-31';
+describe('one parcel, several chats', () => {
+  const one = { contacted: 1, replied_pct: 100, resolved: 1 };
+
+  it('a re-run with no answer does not hide the earlier rescue; messages, cost and writes add up', async () => {
+    const parcel = await row({ first: '22T10:00', attempted: '22T09:40', outcome: 'reattempt', resolvedAfterMin: 10, sent: 3, llm: 0.05, writes: ['response'] });
+    await row({ again: parcel, first: '23T09:00', state: 'opening_sent', replied: false, sent: 1, llm: 0.03 });
+    expect(await metrics()).toMatchObject({
+      ...one, rescued: 1, rescued_pct: 100, median_minutes_to_resolve: 10, messages_sent: 4, by_outcome: { reattempt: 1 }, write_health: { response: 1 },
+      // The first contact counts, not the re-run a day later.
+      within_30: { ndrs: 1, in_time: 1, pct: 100 },
+      cost_inr: { llm_total: 0.08, per_rescued_llm: 0.08, per_rescued_estimated_live: 0.62 },
+    });
+  });
+
+  it('the newest chat with an outcome counts: booked, then returned in a re-run, is one return in both queries', async () => {
+    const parcel = await row({ first: '20T10:00', outcome: 'reattempt', resolvedAfterMin: 5, sent: 2, writes: ['response'] });
+    await row({ again: parcel, first: '21T10:00', outcome: 'rto', resolvedAfterMin: 7, sent: 2, writes: ['retry'] });
+    await row({ again: parcel, first: '22T10:00', state: 'collecting', sent: 1 });
+    expect(await metrics()).toMatchObject({ ...one, rescued: 0, by_outcome: { reattempt: 0, address_updated: 0, prepaid: 0, rto: 1 }, write_health: { response: 1, retry: 1 }, messages_sent: 5 });
+  });
+
+  it('the split by outcome never counts a parcel twice', async () => {
+    const parcel = await row({ first: '20T10:00', outcome: 'prepaid', resolvedAfterMin: 5, sent: 1 });
+    await row({ again: parcel, first: '21T10:00', outcome: 'address_updated', resolvedAfterMin: 5, sent: 1 });
+    expect(await metrics()).toMatchObject({ ...one, rescued_or_fixed: 1, by_outcome: { reattempt: 0, address_updated: 1, prepaid: 0, rto: 0 } });
+  });
+
+  it('with no outcome anywhere, the newest chat counts', async () => {
+    const parcel = await row({ first: '20T10:00', state: 'needs_human', replied: false, sent: 1 });
+    await row({ again: parcel, first: '21T10:00', state: 'closed', closeReason: 'ops_closed', sent: 1 });
+    expect(await metrics()).toMatchObject({ contacted: 1, replied: 1, needs_human: 0, resolved: 0 });
+  });
+
+  it('through the real test hook: book, then start the same AWB again', async () => {
+    const ndr = w.fake.addNdr('tms_own_key', { language: 'en' });
+    const post = async (url: string, payload: object) => (await w.app.inject({ method: 'POST', url: `/api/eval/conversations${url}`, payload })).json();
+    const start = async () => (await post('', { awb: ndr.awb, tms_api_key: 'tms_own_key' })).conversation_id as string;
+    const first = await start();
+    await post(`/${first}/messages`, { text: 'tomorrow evening' });
+    await post(`/${first}/messages`, { text: 'yes' });
+    expect(await start()).not.toBe(first);
+    expect(await metrics(EVER)).toMatchObject({ ...one, rescued: 1, messages_sent: 4 });
+  });
+});
 
 describe('what the engine saves for the metrics', () => {
   it('a booking and then an RTO in a real chat is one return, not a rescue', async () => {

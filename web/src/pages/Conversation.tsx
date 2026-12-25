@@ -10,6 +10,7 @@ import { Timeline } from '../components/Timeline.tsx';
 import { Button, Empty, Failed, Loading, Problem, problemText, StatusLabel } from '../components/ui.tsx';
 import { type Detail, type Me, opsApi } from '../ops-api.ts';
 import { linkTo, listAddress } from '../router.ts';
+import { leaveQuestion } from '../takeover-text.ts';
 import { useChange, useChanging } from '../use-change.ts';
 import { useScrolledToEnd } from '../use-scrolled-to-end.ts';
 import { CLOSED, HANDOFF, OUTCOME, say, STATE } from '../words.ts';
@@ -31,7 +32,10 @@ function useWide(): boolean {
 function Header({ chat, me }: { chat: Detail; me: Me }) {
   const changing = useChanging(chat.id);
   const takeOver = useChange(chat.id, () => opsApi.takeOver(chat.id));
-  const handBack = useChange(chat.id, () => opsApi.handBack(chat.id));
+  const [asking, setAsking] = useState(false);
+  const handBack = useChange(chat.id, () => opsApi.handBack(chat.id), () => setAsking(false));
+  // Gone by itself when a change is confirmed meanwhile.
+  const question = leaveQuestion(chat, 'Hand back');
   const state = STATE[chat.state] ?? { label: chat.state, tone: 'plain' as const };
   const why = chat.state === 'needs_human' ? say(HANDOFF, chat.handoff_reason) : chat.state === 'closed' ? say(CLOSED, chat.close_reason) : chat.state === 'resolved' ? say(OUTCOME, chat.outcome) : '';
   const finished = chat.state === 'closed' || chat.state === 'opted_out';
@@ -52,10 +56,17 @@ function Header({ chat, me }: { chat: Detail; me: Me }) {
             <Button kind="main" disabled={changing} onClick={() => takeOver.mutate(undefined)}>{takeOver.isPending ? 'Taking over…' : 'Take over'}</Button>
           )}
           {chat.mode === 'human' && (chat.held_by_me || me.role === 'admin') && (
-            <Button disabled={changing} onClick={() => handBack.mutate(undefined)}>{handBack.isPending ? 'Handing back…' : 'Hand back'}</Button>
+            <Button disabled={changing || (asking && question !== null)} onClick={() => (question ? setAsking(true) : handBack.mutate(undefined))}>{handBack.isPending ? 'Handing back…' : 'Hand back'}</Button>
           )}
         </span>
       </div>
+      {asking && question && (
+        <div role="alertdialog" aria-label="Hand back" className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border-l-4 border-ink bg-paper px-3 py-2">
+          <p className="mr-auto font-semibold">{question}</p>
+          <Button autoFocus onClick={() => setAsking(false)} disabled={changing}>Keep the chat</Button>
+          <Button kind="main" onClick={() => handBack.mutate(undefined)} disabled={changing}>Hand back anyway</Button>
+        </div>
+      )}
       {error && <div className="mt-2"><Problem>{problemText(error)}</Problem></div>}
     </div>
   );

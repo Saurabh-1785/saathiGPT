@@ -23,7 +23,7 @@ export type Write = {
 export type OpsMessage = { seq: number; from: Sender; by: string | null; text: string; at: string; language: string };
 export type Draft = { goals: string[]; date?: string; slot?: Slot; line1?: string; landmark?: string; pincode?: string };
 export type Detail = {
-  id: string; state: string; mode: 'agent' | 'human'; holder: string | null; held_by_me: boolean; language: string; source: string;
+  id: string; state: string; mode: 'agent' | 'human'; holder: string | null; held_by_me: boolean; unchanged_since_takeover: boolean; language: string; source: string;
   outcome: string | null; handoff_reason: string | null; close_reason: string | null; next_action: 'remind' | 'handoff' | 'settle' | null; next_action_at: string | null;
   opted_out: boolean; chat_url: string; viewer: { phone_access: boolean; demo_tools: boolean };
   shipment: {

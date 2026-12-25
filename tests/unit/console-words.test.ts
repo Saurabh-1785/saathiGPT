@@ -5,6 +5,7 @@ import { apiQuery, viewOf, withFilter } from '../../web/src/list-query.ts';
 import type { TimelineEvent, Write } from '../../web/src/ops-api.ts';
 import { answersOf, describe } from '../../web/src/timeline-text.ts';
 import { NO_DATA, rateText, rupeesText, spanText } from '../../web/src/metrics-text.ts';
+import { leaveQuestion, needsActionHint } from '../../web/src/takeover-text.ts';
 import { ago, changeText, fullTime, STATE } from '../../web/src/words.ts';
 
 const event = (type: string, o: Partial<TimelineEvent> = {}): TimelineEvent => ({ id: '1', type, actor: 'agent', by: null, at: '2026-12-24T04:30:00Z', data: {}, write: null, text: null, ...o });
@@ -81,5 +82,26 @@ group('metrics', () => {
     expect([rateText(0), rateText(28.6), rateText(100)]).toEqual(['0%', '28.6%', '100%']);
     expect([spanText(0.4), spanText(30), spanText(95.5), spanText(1500)]).toEqual(['under 1 min', '30 min', '1 h 36 min', '1 d 1 h']);
     expect([rupeesText(0), rupeesText(1.14), rupeesText(0.1)]).toEqual(['₹0.00', '₹1.14', '₹0.10']);
+  });
+});
+
+group('leaving a chat after a takeover (a real one promised Monday and booked nothing)', () => {
+  const held = { mode: 'human', held_by_me: true, holder: 'Asha', unchanged_since_takeover: true, booking: null } as const;
+
+  it('asks before Hand back and Close when the TMS confirmed nothing since', () => {
+    expect(leaveQuestion(held, 'Hand back')).toBe('Nothing has been changed in the TMS since you took over. Hand back anyway?');
+    expect(leaveQuestion(held, 'Close the chat')).toBe('Nothing has been changed in the TMS since you took over. Close the chat anyway?');
+    expect(leaveQuestion({ ...held, held_by_me: false }, 'Hand back')).toBe('Nothing has been changed in the TMS since Asha took over. Hand back anyway?');
+  });
+
+  it('does not ask after a confirmed change, or when the bot has the chat', () => {
+    expect(leaveQuestion({ ...held, unchanged_since_takeover: false }, 'Hand back')).toBeNull();
+    expect(leaveQuestion({ ...held, mode: 'agent', held_by_me: false, holder: null }, 'Close the chat')).toBeNull();
+  });
+
+  it('the hint at the reply box is for the holder of a chat with no booking', () => {
+    expect(needsActionHint(held)).toBe('Your message does not book anything. Use the actions on the right.');
+    expect(needsActionHint({ ...held, booking: { date: '2026-12-28', slot: 'morning' } })).toBeNull();
+    expect(needsActionHint({ ...held, held_by_me: false })).toBeNull();
   });
 });

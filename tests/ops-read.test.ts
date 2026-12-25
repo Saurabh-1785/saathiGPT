@@ -351,6 +351,29 @@ describe('GET /conversations/{id}', () => {
     expect((await get(`/conversations/${c.id}`)).body.requested).toEqual([]);
   });
 
+  it('unchanged_since_takeover: true until the TMS confirms a change after the takeover', async () => {
+    const c = await chat();
+    const unchanged = async () => (await get(`/conversations/${c.id}`)).body.unchanged_since_takeover;
+    // A booking from before the takeover does not count.
+    await c.say('tomorrow evening');
+    await c.say('yes');
+    expect(await unchanged()).toBe(false);
+    await post(asha, `/conversations/${c.id}/takeover`);
+    expect(await unchanged()).toBe(true);
+    await post(asha, `/conversations/${c.id}/messages`, { text: 'I will book Friday for you' });
+    expect(await unchanged()).toBe(true);
+    // Refused by the TMS: still nothing changed.
+    fake.reject('payment-mode', 'NOPE');
+    await post(asha, `/conversations/${c.id}/actions`, { kind: 'prepaid' });
+    expect(await unchanged()).toBe(true);
+    await post(asha, `/conversations/${c.id}/actions`, { kind: 'prepaid' });
+    expect(await unchanged()).toBe(false);
+    // The next takeover starts from nothing again.
+    await post(asha, `/conversations/${c.id}/release`);
+    await post(ravi, `/conversations/${c.id}/takeover`);
+    expect(await unchanged()).toBe(true);
+  });
+
   it('after STOP: opted out, with no approved replies to insert', async () => {
     const c = await chat();
     await c.say('STOP');
