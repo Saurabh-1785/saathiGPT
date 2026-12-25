@@ -1242,6 +1242,94 @@ export async function saveSetting(db: Db, key: string, value: unknown): Promise<
     on conflict (key) do update set value = excluded.value, updated_at = now()`;
 }
 
+// ---------- simulated customers (scripts/fill-demo.ts) ----------
+
+// The tenant of a TMS key, without adding it.
+export async function tenantByKey(db: Db, apiKeyHash: string): Promise<{ id: string; kind: 'own' | 'eval' } | undefined> {
+  const [row] = await db<{ id: string; kind: 'own' | 'eval' }>`select id, kind from tenants where api_key_hash = ${apiKeyHash}`;
+  return row;
+}
+
+// Open NDRs of these brands with this reason and city, whose shipment never had a chat and whose customer did not opt out.
+export async function freeNdrs(db: Db, o: { tenantId: string; brands: string[]; reason: string; city: string }) {
+  return db<{ id: string; tms_ndr_id: string; shipment_id: string; awb: string }>`
+    select n.id, n.ndr_id as tms_ndr_id, n.shipment_id, s.awb
+    from ndrs n join shipments s on s.id = n.shipment_id join brands b on b.key = s.brand_key
+    where n.tenant_id = ${o.tenantId} and n.tms_status = 'open' and n.reason_code = ${o.reason} and s.city = ${o.city}
+      and b.name in (select jsonb_array_elements_text(${json(o.brands)}::text::jsonb))
+      and not exists (select 1 from conversations c where c.shipment_id = s.id)
+      and not exists (select 1 from opt_outs o where o.tenant_id = s.tenant_id and o.phone_hash = s.phone_hash)
+    order by n.ndr_id`;
+}
+
+// The demo chat of an NDR and how many messages its customer has sent.
+export async function demoChat(db: Db, ndrId: string): Promise<{ id: string; turns: number } | undefined> {
+  const [row] = await db<{ id: string; turns: number }>`
+    select c.id, (select count(*)::int from messages m where m.conversation_id = c.id and m.sender = 'customer') as turns
+    from conversations c where c.ndr_id = ${ndrId} and c.source = 'demo' order by c.created_at desc limit 1`;
+  return row;
+}
+
+// Demo chats that still wait: for the TMS to answer a write, and for a reminder or the hand-off.
+export async function openDemoWork(db: Db): Promise<{ writes: number; timers: number }> {
+  const [row] = await db<{ writes: number; timers: number }>`
+    select (select count(*)::int from tms_writes w join conversations c on c.id = w.conversation_id
+        where c.source = 'demo' and w.status in ('queued','sending','unknown')) as writes,
+      (select count(*)::int from conversations where source = 'demo' and next_action is not null) as timers`;
+  return row!;
+}
+
+// ---------- deleting test data (scripts/purge.ts) ----------
+
+export type PurgeKind = 'eval' | 'demo';
+// The judges' tenants. One with any other kind of chat would not be theirs alone, so it stays.
+const JUDGES = `(select t.id from tenants t where t.kind = 'eval'
+  and not exists (select 1 from conversations c where c.tenant_id = t.id and c.source <> 'eval'))`;
+
+export async function purgeCounts(db: Db, kind: PurgeKind): Promise<{ chats: number; messages: number; writes: number; tenants: number }> {
+  const [row] = await db.query<{ chats: number; messages: number; writes: number; tenants: number }>(
+    `with c as (select id from conversations where source = $1)
+     select (select count(*)::int from c) as chats,
+       (select count(*)::int from messages where conversation_id in (select id from c)) as messages,
+       (select count(*)::int from tms_writes where conversation_id in (select id from c)) as writes,
+       (select count(*)::int from tenants where $1 = 'eval' and id in ${JUDGES}) as tenants`, [kind]);
+  return row!;
+}
+
+// Deletes every chat of this kind with all its rows, and for 'eval' the judges' tenants too. In our own
+// tenant the shipment stays, because it is in the TMS: a STOP still counts, and the NDR is closed here, so
+// the sync never contacts that customer by itself.
+export async function purgeChats(db: Db, kind: PurgeKind): Promise<void> {
+  await db.begin(async (tx) => {
+    // The timeline is append-only for the app. The lock lasts until this transaction ends, and so does the change.
+    await tx`alter table shipment_events disable trigger shipment_events_append_only`;
+    const run = (sql: string) => tx.query(sql, [kind]);
+    const chats = '(select id from conversations where source = $1)';
+    await run(`delete from llm_calls where conversation_id in ${chats}`);
+    await run(`delete from shipment_events where conversation_id in ${chats} or write_id in (select id from tms_writes where conversation_id in ${chats})`);
+    await run(`delete from tms_writes where conversation_id in ${chats}`);
+    await run(`delete from proposals where conversation_id in ${chats}`);
+    await run(`delete from messages where conversation_id in ${chats}`);
+    await run(`update opt_outs set conversation_id = null where conversation_id in ${chats}`);
+    await run(`update ndrs n set tms_status = 'closed' where id in (select ndr_id from conversations where source = $1)
+      and not exists (select 1 from conversations c where c.ndr_id = n.id and c.source <> $1)`);
+    if (kind === 'demo') await tx`delete from app_settings where key = 'fill_demo'`;
+    const judges = kind === 'eval' ? (await tx.query<{ id: string }>(`select id from tenants where id in ${JUDGES}`, [])).map((t) => t.id) : [];
+    await run('delete from conversations where source = $1');
+    for (const id of judges) {
+      await tx`delete from shipment_events where tenant_id = ${id}`;
+      await tx`delete from tms_writes where tenant_id = ${id}`;
+      await tx`delete from opt_outs where tenant_id = ${id}`;
+      await tx`delete from sync_state where tenant_id = ${id}`;
+      await tx`delete from shipment_locks where shipment_id in (select id from shipments where tenant_id = ${id})`;
+      await tx`delete from ndrs where tenant_id = ${id}`;
+      await tx`delete from shipments where tenant_id = ${id}`;
+      await tx`delete from tenants where id = ${id}`;
+    }
+    await tx`alter table shipment_events enable trigger shipment_events_append_only`;
+  });
+}
+
 // ---------- the timeline ----------
 
 export async function insertEvent(

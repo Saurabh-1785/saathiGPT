@@ -155,6 +155,12 @@ Known names such as "Evening Star", "Sunday Market" and "Kal Bhairav" are not as
 **25 December. A refused time or day is never a wish (section 8.2).** `src/read/negation.ts` takes "raat ko mat aana", "don't come in the evening" and "kal nahi" out of the message before the day and time are read, and `rejected` in the result takes the same time back from the draft, so a "yes, but not at night" books nothing. Sarvam's answer cannot bring it back.
 "kal subah nahi, shaam ko" refuses only that time, so tomorrow stays; "kal subah mat aana" alone gives no day, and the bot asks. "Don't come before 6" is also only refused, not turned into "after 6".
 
+**25 December. Simulated customers come from `npm run fill-demo`, not from `npm run eval -- --live` (section 16.6).** 40 of the 300 pack samples, chosen by a shuffle with a fixed seed, play through the real engine and TMS on open NDRs of the pilot brands, saved as `demo`; one that nothing fits is skipped, not replaced. `app_settings.fill_demo` remembers which NDR each sample got, so a second run goes on where the first stopped.
+It uses at most 14 TMS calls in 61 seconds, because the live app shares the key. It never calls `ready()`, which would also run the live app's reminders; so the live app learns of the new chats' reminders only at its next start.
+
+**25 December. What a purge keeps.** `npm run purge` deletes the chats of one kind with all their rows, and with `--kind eval` the judges' tenants. The append-only trigger of the timeline is off only inside that transaction.
+In our own tenant the shipment and its NDR stay, because the TMS still lists them and the sync would import them again; the NDR is closed on our side, so nobody is contacted twice, and an opt-out stays, because STOP is final.
+
 ## Known limits
 
 - **28 TMS calls in 61 seconds per key.** The TMS allows 30 in 60 seconds, and we stay below it. Every start of a chat, booking, pincode check and read-back is one call, and all chats on one key share the 28. Different keys do not share.
