@@ -19,7 +19,8 @@
     "register-webhook": "node --env-file-if-exists=.env scripts/register-webhook.ts",
     "check-client-ip": "node --env-file-if-exists=.env scripts/check-client-ip.ts",
     "fill-demo": "node --env-file-if-exists=.env scripts/fill-demo.ts",
-    "purge": "node --env-file-if-exists=.env scripts/purge.ts"
+    "purge": "node --env-file-if-exists=.env scripts/purge.ts",
+    "switch-key": "node --env-file-if-exists=.env scripts/switch-key.ts"
   },
   "dependencies": {
     "@fastify/cookie": "11.1.6",

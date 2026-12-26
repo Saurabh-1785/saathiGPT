@@ -87,7 +87,7 @@ const ShipmentsQuery = z.strictObject({
   contacted: z.literal('false'),
   brand: z.string().max(100).optional(),
   reason: z.enum(REASONS).optional(),
-  why: z.enum(['opted_out', 'not_pilot', 'limit', 'waiting']).optional(),
+  why: z.enum(['opted_out', 'not_pilot', 'old_customer', 'limit', 'waiting']).optional(),
   page: z.coerce.number().int().min(1).max(100_000).default(1),
   per_page: z.coerce.number().int().min(1).max(PER_PAGE).default(PER_PAGE),
 });

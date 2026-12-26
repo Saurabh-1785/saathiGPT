@@ -216,6 +216,9 @@ A refused connection counts as a try for it, one that an older version gave up i
 **26 December. Digits in the demo name (section 9.5).** `src/rules/demo-name.ts` allows letters and up to 5 digits, so no phone number or pincode is saved as a name; the page and the server share it.
 The masker leaves a name part without letters alone, so "Test Customer 10" does not hide the 10 of "kal 10 baje" from the LLM.
 
+**26 December. Another TMS key for our own tenant.** `npm run switch-key` changes the key in the same tenant row, so opt-outs stay; open writes go to a person, because nobody can tell if the old key sent them. Open NDRs with no chat are deleted and imported again, so nothing of the old key is left for the demo or the sync to stumble over.
+The new key can list the same people under other parcel numbers, so `oldCustomerNdrs` holds back the first message for a phone we dealt with before the switch (`app_settings.tms_key_switched_at`), unless the delivery failed after it.
+
 ## Known limits
 
 - **28 TMS calls in 61 seconds per key.** The TMS allows 30 in 60 seconds, and we stay below it. Every start of a chat, booking, pincode check and read-back is one call, and all chats on one key share the 28. Different keys do not share.

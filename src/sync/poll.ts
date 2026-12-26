@@ -180,8 +180,10 @@ export function createSync(d: SyncDeps) {
   // fill the places MAX_AUTO_OPEN leaves free; an NDR the TMS closed is saved as closed.
   async function recover(openNow?: Set<string>): Promise<void> {
     const { tenantId } = me();
-    const waiting = await q.uncontactedNdrs(d.db, tenantId);
-    if (waiting.length === 0) return;
+    const saved = await q.uncontactedNdrs(d.db, tenantId);
+    if (saved.length === 0) return;
+    const old = new Set(await q.oldCustomerNdrs(d.db));
+    const waiting = saved.filter((n) => !old.has(n.id));
     let free = d.maxAutoOpen - (await q.liveOpenCount(d.db, tenantId));
     for (const n of waiting) {
       if (n.first_import && free <= 0) break;

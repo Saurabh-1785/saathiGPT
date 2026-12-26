@@ -10,7 +10,7 @@ import { testDb } from './pglite.ts';
 
 const KEY = 'tms_own_key';
 const key32 = (n: number) => Buffer.alloc(32, n).toString('base64');
-const ENV: Record<string, string> = {
+export const ENV: Record<string, string> = {
   NODE_ENV: 'test', PUBLIC_URL: 'http://localhost:8080', DATABASE_URL: 'postgresql://test:test@localhost:5432/test',
   TMS_BASE_URL: 'https://tms.test', TMS_API_KEY: KEY, TMS_WEBHOOK_SECRET: 'w'.repeat(40),
   ENCRYPTION_KEY: key32(1), PHONE_HASH_KEY: key32(2), SESSION_SECRET: key32(3),

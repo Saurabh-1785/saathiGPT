@@ -171,4 +171,4 @@ Live numbers are on the Metrics page of the console. All customers there are sim
 - **Unusual addresses.** The address check can miss an address written in words it does not know. That message could then reach the AI. The **Status** page counts the cases the AI reports.
 - **The TMS limit.** The app makes at most 28 calls in 61 seconds per key. If 40 chats start in the same second on one key, 28 start and 12 get an error, and starting them again a minute later works.
 - **Shared test phone.** All NDRs made with `POST /v1/sandbox/ndr` have the same phone number. For that number, STOP covers one parcel. For every other number, it covers all parcels of that phone under the same TMS key.
-- **A new TMS key.** The app cannot move to a different key of its own by changing the setting alone. See the [runbook](docs/runbook.md).
+- **A new TMS key.** Changing the setting alone is not enough. Stop the app and run `npm run switch-key`, as the [runbook](docs/runbook.md) says. All opt-outs stay, except on parcels with the shared test phone, where STOP covers one parcel number.

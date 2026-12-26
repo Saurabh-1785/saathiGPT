@@ -1151,7 +1151,7 @@ export async function problemWrites(db: Db, o: { statuses: string; limit: number
 
 export type NotContactedRow = {
   id: string; awb: string; brand: string; customer_name: string; reason_code: string; courier_remark: string | null; attempt_no: number; attempted_at: Date;
-  why: 'opted_out' | 'not_pilot' | 'limit' | 'waiting';
+  why: 'opted_out' | 'not_pilot' | 'old_customer' | 'limit' | 'waiting';
 };
 
 // Section 10.5: our own shipments whose newest NDR is open and never had a chat, newest attempt first.
@@ -1159,6 +1159,7 @@ export type NotContactedRow = {
 export async function notContacted(
   db: Db, f: { maxOpen: number; brand: string | null; reason: string | null; why: string | null; limit: number; offset: number },
 ): Promise<{ total: number; rows: NotContactedRow[] }> {
+  const old = await oldCustomerNdrs(db);
   const rows = await db<NotContactedRow & { total: number }>`
     with live as (
       select count(*) as n from conversations c join tenants t on t.id = c.tenant_id
@@ -1169,6 +1170,7 @@ export async function notContacted(
           when exists (select 1 from opt_outs o where o.tenant_id = s.tenant_id and o.phone_hash = s.phone_hash)
             or exists (select 1 from tms_writes w where w.shipment_id = s.id and w.kind = 'opt_out') then 'opted_out'
           when not b.auto_contact then 'not_pilot'
+          when n.id in (select x::uuid from jsonb_array_elements_text(${json(old)}::text::jsonb) x) then 'old_customer'
           when n.first_import and live.n >= ${f.maxOpen}::int then 'limit'
           else 'waiting'
         end as why
@@ -1325,6 +1327,66 @@ export async function openDemoWork(db: Db): Promise<{ writes: number; timers: nu
         where c.source = 'demo' and w.status in ('queued','sending','unknown')) as writes,
       (select count(*)::int from conversations where source = 'demo' and next_action is not null) as timers`;
   return row!;
+}
+
+// ---------- another TMS key for our own tenant (scripts/switch-key.ts) ----------
+
+// When the key was last switched, by the database's clock. No row: never.
+const KEY_SWITCHED = 'tms_key_switched_at';
+
+export type OwnTenant = { id: string; api_key_hash: string; api_key_enc: string };
+
+export async function ownTenant(db: Db): Promise<OwnTenant | undefined> {
+  const [row] = await db<OwnTenant>`select id, api_key_hash, api_key_enc from tenants where kind = 'own'`;
+  return row;
+}
+
+export async function switchCounts(db: Db, tenantId: string): Promise<{ writes: number; optOutWrites: number; optOuts: number; forgotten: number }> {
+  const [row] = await db<{ writes: number; optOutWrites: number; optOuts: number; forgotten: number }>`
+    select
+      (select count(*)::int from tms_writes where tenant_id = ${tenantId} and kind <> 'opt_out' and status in ('queued','sending','unknown')) as writes,
+      (select count(*)::int from tms_writes where tenant_id = ${tenantId} and kind = 'opt_out' and status in ('queued','sending','unknown')) as "optOutWrites",
+      (select count(*)::int from opt_outs where tenant_id = ${tenantId}) as "optOuts",
+      (select count(*)::int from ndrs n where n.tenant_id = ${tenantId} and n.tms_status = 'open'
+         and not exists (select 1 from conversations c where c.ndr_id = n.id)) as forgotten`;
+  return row!;
+}
+
+// The same row gets the new key, so everything that hangs on the tenant stays, the opt-outs too.
+export async function switchTenantKey(db: Db, tenantId: string, key: { hash: string; enc: string }): Promise<void> {
+  await db`update tenants set api_key_hash = ${key.hash}, api_key_enc = ${key.enc}, key_status = 'ok' where id = ${tenantId}`;
+  await db`
+    insert into app_settings (key, value) values (${KEY_SWITCHED}, to_jsonb(now()))
+    on conflict (key) do update set value = excluded.value, updated_at = now()`;
+}
+
+// Every write that is not final goes to a person, except the opt-outs: those are still sent.
+export async function giveOpenWritesToPerson(db: Db, tenantId: string, code: string) {
+  return db<{ id: string; shipment_id: string; conversation_id: string | null; kind: WriteKind }>`
+    update tms_writes set status = 'needs_human', next_attempt_at = null, last_error = ${code}, finished_at = now()
+    where tenant_id = ${tenantId} and kind <> 'opt_out' and status in ('queued','sending','unknown')
+    returning id, shipment_id, conversation_id, kind`;
+}
+
+// The import starts at page 1 again. An open NDR nobody was contacted about is forgotten: if the new key
+// has it, the import saves it again, and if not, neither the demo nor the sync can stumble over it.
+export async function startImportAgain(db: Db, tenantId: string): Promise<void> {
+  await db`delete from ndrs n where n.tenant_id = ${tenantId} and n.tms_status = 'open' and not exists (select 1 from conversations c where c.ndr_id = n.id)`;
+  await db`update sync_state set import_done = false, next_page = 1, last_new_at = null, updated_at = now() where tenant_id = ${tenantId}`;
+}
+
+// Open NDRs of the new key, with no chat, whose customer we already dealt with under the old key: the new key
+// may list the same people under other parcel numbers. Only failures from before the switch count.
+export async function oldCustomerNdrs(db: Db, ndrId: string | null = null): Promise<string[]> {
+  const rows = await db<{ id: string }>`
+    with k as (select (value #>> '{}')::timestamptz as at from app_settings where key = ${KEY_SWITCHED})
+    select n.id from k, ndrs n join shipments s on s.id = n.shipment_id join tenants t on t.id = n.tenant_id
+    where t.kind = 'own' and (${ndrId}::uuid is null or n.id = ${ndrId}::uuid) and n.tms_status = 'open'
+      and n.first_seen_at >= k.at and (n.first_import or n.attempted_at < k.at)
+      and not exists (select 1 from conversations c where c.ndr_id = n.id)
+      and exists (select 1 from ndrs o join shipments os on os.id = o.shipment_id
+        where os.tenant_id = s.tenant_id and os.phone_hash = s.phone_hash and o.first_seen_at < k.at)`;
+  return rows.map((r) => r.id);
 }
 
 // ---------- deleting test data (scripts/purge.ts) ----------

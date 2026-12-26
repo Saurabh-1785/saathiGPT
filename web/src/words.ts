@@ -62,6 +62,7 @@ export const REASON: Record<string, string> = {
 // Why nobody was contacted (section 10.5), and what the desk can do about it.
 export const NOT_CONTACTED: Record<string, { label: string; note: string }> = {
   not_pilot: { label: 'Not a pilot brand', note: 'This brand is not contacted automatically' },
+  old_customer: { label: 'Contacted before', note: 'Before the TMS key was changed' },
   limit: { label: 'Open-chat limit reached', note: 'Only for deliveries of the first import' },
   opted_out: { label: 'Opted out', note: 'Said STOP. Cannot be contacted.' },
   waiting: { label: 'Waiting for the next check', note: 'Starts by itself within 6 hours' },

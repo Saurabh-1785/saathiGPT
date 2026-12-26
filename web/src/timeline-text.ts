@@ -30,7 +30,7 @@ export function answerText(reason: string | null | undefined): string {
   if (!reason) return 'no clear answer';
   const named: Record<string, string> = {
     timeout: 'timeout', network: 'connection lost', refused: 'connection refused', rate_limited: 'HTTP 429, asked to wait', restart: 'the app restarted', key_rejected: 'TMS key refused',
-    DATE_PASSED: 'not sent, too late for that time',
+    DATE_PASSED: 'not sent, too late for that time', key_switched: 'the TMS key was changed',
   };
   if (named[reason]) return named[reason];
   const [status, code] = reason.split(' ');
@@ -75,7 +75,7 @@ export function describe(e: TimelineEvent): Line {
       if (d.code === 'DATE_PASSED') return { title: 'Not sent: the booked time had already passed' };
       return e.actor === 'human' ? { title: `${who} checked: the change is not in the TMS`, note: d.note } : { title: 'The TMS refused the change', note: answerText(`${d.status} ${d.code}`) };
     case 'tms_write_failed':
-      return { title: 'Could not find out if the TMS has the change. A person must check.', tone: 'red' };
+      return { title: 'Could not find out if the TMS has the change. A person must check.', tone: 'red', ...(d.reason === 'key_switched' ? { note: 'The TMS key was changed before the TMS confirmed it' } : {}) };
     case 'tms_write_cancelled':
       return { title: 'Change cancelled before it was sent', note: d.reason === 'earlier_step_failed' ? 'The change before it failed' : 'The customer chose something newer' };
     case 'handed_to_ops':

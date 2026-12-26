@@ -63,7 +63,7 @@ export type Metrics = {
 };
 export type NotContacted = {
   id: string; awb: string; brand: string; customer: string; reason_code: string; remark: string | null; attempt_no: number; attempted_at: string;
-  why: 'opted_out' | 'not_pilot' | 'limit' | 'waiting';
+  why: 'opted_out' | 'not_pilot' | 'old_customer' | 'limit' | 'waiting';
 };
 export type NotContactedPage = { total: number; page: number; per_page: number; shipments: NotContacted[] };
 export type Policy = {

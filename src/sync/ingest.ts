@@ -75,5 +75,7 @@ export async function ingestNdr(
 export async function mayContact(db: Db, ids: { tenantId: string; shipmentId: string; ndrId: string }, maxOpen: number | null): Promise<boolean> {
   const g = await q.contactGate(db, ids);
   if (!g.auto_contact || g.opted_out || g.live_for_ndr) return false;
-  return maxOpen === null || g.live_open < maxOpen;
+  if (maxOpen !== null && g.live_open >= maxOpen) return false;
+  // After a change of the TMS key, nobody is contacted again about a failure from before it.
+  return (await q.oldCustomerNdrs(db, ids.ndrId)).length === 0;
 }
