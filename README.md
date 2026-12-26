@@ -71,7 +71,7 @@ flowchart LR
 3. The id of that row is the `Idempotency-Key`. Every retry sends the same key and the same body, so the TMS keeps one booking even when its answer is lost.
 4. The customer hears "booked" only after the TMS confirms. Until then the bot says "noted, not confirmed yet".
 5. After an error or a lost answer, the app retries a booking for about 14 minutes and then reads the shipment back. If the result is still unclear, a person checks it under **TMS problems**. The app never makes a new key to fix a lost write.
-6. A try that the TMS did not take in does not count. While the TMS rejects our key, waiting changes are tried again at every full hour; while it refuses connections, a booking is tried again every minute. The key of the write stays the same.
+6. A try that the TMS did not take in does not count. While the TMS rejects our key, waiting changes are tried again at every full hour; while it refuses connections, a booking is tried 5 times, one minute apart, and then at every full hour. The key of the write stays the same.
 
 **STOP.** The customer gets one confirmation and then no more messages, from the bot or from the desk. This is checked again in the one place that saves outgoing messages. The TMS is told too. If that call keeps failing, the app does not hand it to a person after 14 minutes but repeats it at every full hour until the TMS confirms. Only a STOP is repeated like this.
 

@@ -25,6 +25,9 @@ type Reply = { accepted_seq: number; messages: ReturnType<typeof view>[] };
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const PER_MINUTE = 20;
 const MAX_REMEMBERED = 20_000;
+// 2,000 Hindi or Tamil letters are 6 KB, or 12 KB when the sender writes each one as \uXXXX. The test hook
+// for messages takes the same.
+export const MESSAGE_BODY_LIMIT = 16 * 1024;
 
 const MessageBody = z.object({
   text: z.string().trim().min(1).max(2000),
@@ -144,7 +147,7 @@ export async function chatRoutes(app: FastifyInstance, d: ChatDeps): Promise<voi
     return { messages: rows.map(view), last_seq: rows.length ? rows.at(-1)!.seq : seen, writer };
   });
 
-  app.post('/api/chat/:token/messages', async (req) => {
+  app.post('/api/chat/:token/messages', { bodyLimit: MESSAGE_BODY_LIMIT }, async (req) => {
     const { token } = req.params as { token: string };
     const id = await conversationFor(token);
     const body = MessageBody.safeParse(req.body);

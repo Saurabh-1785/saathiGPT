@@ -13,7 +13,7 @@
 ## The TMS is failing
 
 - **You see:** customers get "noted, not confirmed yet"; **TMS problems** shows rows under "Retrying"; after 30 minutes without a successful sync there is a red bar.
-- **The app does this alone:** it retries a booking for about 14 minutes with the same key, then reads the shipment back. What is still unclear goes to a person. Only a STOP is repeated after that, at every full hour, until the TMS confirms it. While the TMS refuses connections, nothing was sent, so a booking is tried again every minute and does not go to a person.
+- **The app does this alone:** it retries a booking for about 14 minutes with the same key, then reads the shipment back. What is still unclear goes to a person. Only a STOP is repeated after that, at every full hour, until the TMS confirms it. While the TMS refuses connections, nothing is sent, so a booking is tried 5 times, one minute apart, and then at every full hour. It goes to a person when its slot closes meanwhile.
 - **You do:** wait and tell the TMS team. Later, go through "Needs checking" (see "A write is unclear").
 
 ## The demo cannot make a parcel

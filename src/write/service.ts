@@ -9,7 +9,8 @@
 // - The lease is renewed before every call; a copy that lost it does not send or save.
 // - When retries run out we read the shipment back. If it is still unclear, a person decides.
 //   Only an opt-out goes on: at every full hour, with its key, until the TMS confirms it. Twice is harmless.
-// - While the TMS refuses our key, every write waits for the next full hour, with its key.
+// - While the TMS refuses our key, every write waits for the next full hour, with its key. While it refuses
+//   connections, a write is tried 5 times, one minute apart, and then at every full hour.
 // - In the background the scheduler retries the same row, with the same key, and claims it first,
 //   so two app copies never send it at the same time.
 import { nextFullHour, now } from '../clock.ts';
@@ -55,8 +56,10 @@ export const DEFAULT_TIMING: Timing = {
 // First background retry after the request gave up (section 5.4). The scheduler does the rest.
 export const BACKGROUND_FIRST_WAIT_MS = 30_000;
 const BACKGROUND_TRIES = 5;
-// The TMS did not take the connection, so nothing was sent. The next background try comes this much later.
+// The TMS did not take the connection, so nothing was sent. The next background try comes this much later;
+// after REFUSED_TRIES of them, at the next full hour each time.
 const REFUSED_WAIT_MS = 60_000;
+const REFUSED_TRIES = 5;
 // A row in `sending` is checked this long after the call started, in case no result is ever saved.
 const SENDING_CHECK_MS = 30_000;
 // How long a background run may keep a claimed row before another copy may take it.
@@ -105,6 +108,9 @@ export function createWriteService(deps: {
   const timing: Timing = { ...DEFAULT_TIMING, ...deps.timing };
   const closes = deps.closes ?? DEFAULT_CLOSES;
   const locks = createLocks(db, deps.instanceId, timing.leaseRetryMs);
+  // Background tries of a write in a row that met a refused connection. Only in memory: after a restart the
+  // write keeps its due time, and may get the tries one minute apart once more.
+  const refusedTries = new Map<string, number>();
 
   async function current(id: string, optedOut = false): Promise<RunResult> {
     const w = (await q.getWrite(db, id))!;
@@ -246,13 +252,22 @@ export function createWriteService(deps: {
   // Every open write keeps a due time, so the scheduler of any app copy finds it.
   async function scheduleNext(id: string): Promise<void> {
     const w = (await q.getWrite(db, id))!;
-    if (!OPEN.has(w.status)) return deps.onDue?.(id, null, w.tenant_id);
+    if (!OPEN.has(w.status)) {
+      refusedTries.delete(id);
+      return deps.onDue?.(id, null, w.tenant_id);
+    }
     let at = w.next_attempt_at;
     if (!at) {
       at = new Date(now().getTime() + BACKGROUND_FIRST_WAIT_MS);
       await q.setNextAttempt(db, id, at);
     }
     deps.onDue?.(id, at, w.tenant_id);
+  }
+
+  function afterRefused(id: string, ctx: RunContext): Date {
+    const tries = (refusedTries.get(id) ?? 0) + (ctx.background ? 1 : 0);
+    refusedTries.set(id, tries);
+    return tries < REFUSED_TRIES ? new Date(now().getTime() + REFUSED_WAIT_MS) : nextFullHour();
   }
 
   // Called by the scheduler when a write is due (sections 3.3, 5.3 row 8, 5.4).
@@ -428,6 +443,7 @@ export function createWriteService(deps: {
         deadlineAt: tryNo === 0 ? ctx.deadlineAt - timing.callTimeoutMs : sendBy,
         beforeSend,
       });
+      if (res.outcome !== 'not_sent') refusedTries.delete(id); // the TMS answered, or at least took the connection
 
       switch (res.outcome) {
         case 'ok':
@@ -483,8 +499,9 @@ export function createWriteService(deps: {
           await save({
             status: unclear ? 'unknown' : 'queued',
             undoAttempt: true,
-            nextAttemptAt: new Date(now().getTime() + (res.retryAfterMs ?? REFUSED_WAIT_MS)),
-            ...(res.reason === 'refused' ? { lastError: res.reason } : {}),
+            ...(res.reason === 'refused'
+              ? { nextAttemptAt: afterRefused(id, ctx), lastError: res.reason }
+              : { nextAttemptAt: new Date(now().getTime() + res.retryAfterMs!) }),
           });
           continue;
 

@@ -21,8 +21,8 @@ export class HttpError extends Error {
 }
 
 export const fieldError = (e: unknown, field: string): string | undefined => (e instanceof HttpError ? e.fields[field] : undefined);
-// The chat page sends only a text. The server refuses it for one reason: too many characters (400) or, in
-// Hindi and Tamil, where a letter takes 3 bytes, too many bytes (413). Sending it again cannot help.
+// The chat page sends only a text. The server refuses it for one reason: over 2,000 characters (400), or so
+// long that it does not read it (413). Sending it again cannot help.
 export const isTooLong = (e: unknown): boolean => e instanceof HttpError && (e.status === 400 || e.status === 413);
 
 export async function call<T>(method: 'GET' | 'POST' | 'PUT', url: string, body?: unknown, timeoutMs = 30_000, headers: Record<string, string> = {}): Promise<T> {

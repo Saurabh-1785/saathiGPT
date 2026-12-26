@@ -13,6 +13,7 @@ import type { Ingested } from '../sync/ingest.ts';
 import { type TmsClient, TmsError } from '../tms/client.ts';
 import type { Ndr } from '../tms/schemas.ts';
 import type { Tenants } from '../tms/tenants.ts';
+import { MESSAGE_BODY_LIMIT } from './chat.ts';
 import { ApiError } from './errors.ts';
 
 export type HookDeps = {
@@ -28,8 +29,6 @@ export type HookDeps = {
 };
 
 const PER_MINUTE = 300;
-// 2,000 Hindi or Tamil letters are 6 KB, or 12 KB when the caller writes each one as \uXXXX.
-const MESSAGE_BODY_LIMIT = 16 * 1024;
 // The last of the time is kept for saving the turn, so the answer itself leaves before the limit.
 const SAVING_MS = 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

@@ -104,8 +104,8 @@ describe('the chat page', () => {
     const c = await w.chat();
     const [row] = await w.db<{ chat_token: string }>`select chat_token from conversations where id = ${c.id}`;
     const post = (text: string) => sent('POST', `/api/chat/${row!.chat_token}/messages`, { text, client_msg_id: 'c-1' });
-    // 1,500 Hindi letters are under 2,000 characters but over the 4 KB body limit (section 9.1).
-    const [hindi, english] = [await post('क'.repeat(1500)), await post('x'.repeat(2001))];
+    // 6,000 Hindi letters are over the 16 KB body limit of this route.
+    const [hindi, english] = [await post('क'.repeat(6000)), await post('x'.repeat(2001))];
     expect([hindi.status, english.status]).toEqual([413, 400]);
     expect([hindi, english].map(isTooLong)).toEqual([true, true]);
     for (const status of [0, 404, 409, 429, 500, 502]) expect(isTooLong(new HttpError(status, 'x', 'x'))).toBe(false);

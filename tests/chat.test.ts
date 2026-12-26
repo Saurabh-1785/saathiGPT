@@ -214,6 +214,25 @@ describe('POST /api/chat/{token}/messages', () => {
   });
 });
 
+describe('long messages', () => {
+  it.each([
+    ['Hindi', 'मैं कल शाम को घर पर रहूँगा, पार्सल भेज दीजिए। '], ['Tamil', 'நாளை மாலை வீட்டில் இருப்பேன், பார்சலை அனுப்புங்கள். '],
+  ])('a %s message of 2,000 characters is accepted and answered; 2,001 are a 400, and a body over 16 KB is a 413', async (_language, sentence) => {
+    const c = await openChat();
+    const text = `${sentence.repeat(60).slice(0, 1999)}।`;
+    expect(text).toHaveLength(2000);
+    const res = await post(c.token, text);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().messages.length).toBeGreaterThan(0);
+    const saved = () => w.db<{ body: string }>`select body from messages where conversation_id = ${c.conversationId} and sender = 'customer'`;
+    expect(await saved()).toEqual([{ body: text }]);
+    expect((await post(c.token, `${text}।`)).statusCode).toBe(400);
+    const tooBig = await post(c.token, text.repeat(4));
+    expect([tooBig.statusCode, tooBig.json().error.code]).toEqual([413, 'body_too_large']);
+    expect(await saved()).toHaveLength(1);
+  });
+});
+
 describe('pages (section 9.8)', () => {
   it('/c/{token} sends no-referrer and noindex; /, /demo and /ops serve their own pages', async () => {
     const root = mkdtempSync(join(tmpdir(), 'web-'));

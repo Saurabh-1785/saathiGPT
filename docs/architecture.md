@@ -211,7 +211,7 @@ The saved parcel is claimed in `ndrs.demo_claimed_at` under a lock, so two visit
 A refused connection counts as a try for it, one that an older version gave up is tried again at the next start, and a clear refusal (400, 404, 422) still ends it.
 
 **26 December. An error can name the field (section 9.1).** A 400, 422 `invalid_date`, `invalid_pincode` or `blocked_text` also carries `error.fields`, one text per wrong field, and the page shows it at that field; the test hooks keep the exact shape of 9.1.
-2,000 Hindi or Tamil characters are about 6 KB, over the 4 KB body limit, so a long message there gets 413; the chat page puts it back in the box and says it is too long.
+The chat page puts a message that is too long back in the box and says so.
 
 **26 December. Digits in the demo name (section 9.5).** `src/rules/demo-name.ts` allows letters and up to 5 digits, so no phone number or pincode is saved as a name; the page and the server share it.
 The masker leaves a name part without letters alone, so "Test Customer 10" does not hide the 10 of "kal 10 baje" from the LLM.
@@ -231,10 +231,10 @@ A part over 200 characters goes to a person with the whole text; nothing is cut.
 **26 December. Desk promises (section 8.6).** The check on texts typed by the desk also uses the reader's own list of money requests, and the same promises in other words: "money back", "10 percent off", "no delivery charge", a waived fee.
 It would rather stop a harmless text such as "we cannot give your money back"; the approved reply says that.
 
-**26 December. Long outages wait for the full hour (sections 5.3 and 5.4 said: `next_attempt_at = now()`, then retries as usual).** After a 401 or 403 every write of that key, and every hourly opt-out, is due at the next full hour in India, so they wake the database together; a refused connection waits 60 seconds.
+**26 December. Long outages wait for the full hour (sections 5.3 and 5.4 said: `next_attempt_at = now()`, then retries as usual).** After a 401 or 403 every write of that key, and every hourly opt-out, is due at the next full hour in India, so they wake the database together. After a refused connection a write is tried 5 times, one minute apart, and then at every full hour too; that count is only in memory, so a restart may begin it again.
 Such a repeated try adds no timeline row, and a rejected key is saved once, because the sync meets it every 10 minutes.
 
-**26 December. What the test hooks take (section 9.1 said: 4 KB).** A message body may be 16 KB, because 2,000 Hindi or Tamil letters are up to 12 KB of JSON; a NUL, half a character pair, or a key that no HTTP header can carry is a 400.
+**26 December. What the test hooks and the chat page take (section 9.1 said: 4 KB).** On both message routes the body may be 16 KB, because 2,000 Hindi or Tamil letters are up to 12 KB of JSON. In the test hooks a NUL, half a character pair, or a key that no HTTP header can carry is a 400.
 Every TMS read, the pincode check included, now ends by the deadline of the request, and a hook keeps the last second of its 55 for saving.
 
 **26 December. Possible phone numbers and more introductions stay with our own reader (sections 7.1 and 7.5).** `src/read/phone-number.ts` finds 10 digits in all, or 6 number words in a row, and such a message stands as `[NUMBER MESSAGE]` in the history Sarvam gets.

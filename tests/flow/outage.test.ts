@@ -107,24 +107,51 @@ describe('the TMS answers 500 to writes for hours', () => {
 });
 
 describe('the TMS refuses connections', () => {
-  it('a booking waits 60 seconds between tries, adds no timeline row for each, and is booked once in the end', async () => {
+  it('for 4 hours: 5 tries one minute apart, then one at each full hour, with one key and no new timeline rows; booked once when it returns', async () => {
     const [c] = await chats(1);
     await c!.ask('tomorrow morning');
     app().fake.refuse(99_999);
     expect(await c!.ask('yes')).toEqual([noted]);
     const started = await rows('tms_write_started');
     const before = posts().length;
-    await app().pass(10 * MIN);
+    const from = Date.now();
+    await app().pass(4 * HOUR);
 
     const later = posts().slice(before).map((r) => r.at);
-    expect(later.length).toBeGreaterThanOrEqual(9);
-    for (const [i, at] of later.entries()) if (i > 0) expect(at - later[i - 1]!).toBeGreaterThanOrEqual(60_000);
+    const [minutes, hours] = [later.slice(0, 5), later.slice(5)];
+    for (const [i, at] of minutes.entries()) expect(Math.round((at - (minutes[i - 1] ?? from)) / 1000)).toBeCloseTo(60, -1);
+    // 11:00, 12:00, 13:00 and 14:00 in India.
+    expect(hours.map((at) => new Date(at).toISOString().slice(11, 16))).toEqual(['05:30', '06:30', '07:30', '08:30']);
+    expect(app().wakeUps(from + 6 * MIN).map(minuteOf)).toEqual(['30', '30', '30', '30']);
     expect(await rows('tms_write_started')).toBe(started);
+    expect((await c!.writes())[0]).toMatchObject({ status: 'queued', attempts: 0 });
 
     app().fake.clearFaults();
-    await app().pass(2 * MIN);
+    await app().pass(HOUR);
+    const [write] = await c!.writes();
+    expect(write).toMatchObject({ status: 'confirmed', attempts: 1 });
     expect(c!.booked()).toHaveLength(1);
-    expect(new Set(posts().map((r) => r.idem))).toEqual(new Set([(await c!.writes())[0]!.id]));
-    expect((await c!.bot()).at(-1)).toBe('done.reattempt');
+    expect(new Set(posts().map((r) => r.idem))).toEqual(new Set([write!.id]));
+    expect((await c!.bot()).filter((k) => k === 'done.reattempt')).toHaveLength(1);
+  }, 60_000);
+
+  it('a booking whose time passes meanwhile is not sent any more and goes to a person', async () => {
+    const [c] = await chats(1);
+    // Bookings for this evening close at 16:00.
+    await c!.ask('today evening');
+    app().fake.refuse(99_999);
+    expect(await c!.ask('yes')).toEqual([noted]);
+    await app().pass(5.5 * HOUR);
+    expect(await c!.conv()).toMatchObject({ state: 'write_pending' });
+    await app().pass(HOUR);
+
+    expect(posts().length).toBeGreaterThan(5);
+    expect(posts().filter((r) => r.at >= Date.parse('2026-12-23T16:00:00+05:30'))).toEqual([]);
+    expect((await c!.writes())[0]).toMatchObject({ status: 'rejected', last_error: 'DATE_PASSED' });
+    expect(await c!.conv()).toMatchObject({ state: 'needs_human', handoff_reason: 'write_failed' });
+    expect((await c!.bot()).at(-1)).toBe('handoff.customer');
+    app().fake.clearFaults();
+    await app().pass(2 * HOUR);
+    expect(c!.booked()).toHaveLength(0);
   }, 60_000);
 });
