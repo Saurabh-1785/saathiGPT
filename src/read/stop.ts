@@ -1,4 +1,5 @@
-// STOP rules for section 8.7, ported from spec/reference/stop-rules.mjs without changing behaviour. Returns 'opt_out', 'ask' or 'none'.
+// STOP rules for section 8.7. They began as spec/reference/stop-rules.mjs and grew after the review of 26 December,
+// so this file is the reference now. Returns 'opt_out', 'ask' or 'none'.
 // Two mistakes matter: missing a real opt-out (legal), and opting out someone who wants the parcel (permanent).
 // So a clear request to stop is never dropped: with a delivery request beside it the result is 'ask', not 'none'.
 
@@ -7,10 +8,14 @@ const MSG_HI = '(?:मैसेज|मेसेज|संदेश|एसएम�
 const MSG_TA = '(?:செய்தி|மெசேஜ்|மெசேச|குறுஞ்செய்தி)';
 
 // The whole message is a stop word, with polite words around it.
-const STOP_WHOLE = /^(?:(?:please|pls|plz|kindly|ok|hey|sir|bhai|just) )*(?:stop|stop it|stop all|stop this|stop karo|stop kar do|stop kijiye|unsubscribe|unsubscribe me|opt ?out|remove me|band karo|band kar do|band kijiye|बंद करो|बंद कर दो|बंद कीजिए|रोको|स्टॉप|ரோகோ|நிறுத்து|நிறுத்துங்கள்|ஸ்டாப்)(?: (?:please|pls|plz|now|bhai|yaar|ji|sir|thanks|thank you))*$/u;
+const STOP_WORD = "(?:stop calling(?: me)?|stop contacting me|stop it|stop all|stop this|stop karo|stop kar do|stop kijiye|stop pannunga|stop|unsubscribe me|unsubscribe|opt ?out|remove me|band kar(?:o|en|ein|iye| do| dijiye)|band kijiye|niruthunga|niruthungal|niruthu|बंद (?:करो|करें|करिए|कीजिए|कर दो|कर दीजिए)|रोको|स्टॉप|ரோகோ|நிறுத்துங்கள்|நிறுத்துங்க|நிறுத்தவும்|நிறுத்து|ஸ்டாப்)";
+const POLITE_BEFORE = "(?:please|pls|plz|kindly|ok|hey|sir|bhai|just|कृपया|प्लीज|தயவுசெய்து|ப்ளீஸ்)";
+const POLITE_AFTER = "(?:please|pls|plz|now|bhai|yaar|ji|sir|thanks|thank you|प्लीज|ப்ளீஸ்)";
+// "STOP", "please stop", "STOP STOP", "stop stop please".
+const STOP_WHOLE = new RegExp(`^(?:${POLITE_BEFORE} )*${STOP_WORD}(?: (?:${STOP_WORD}|${POLITE_AFTER}))*$`, 'u');
 
 // "mat bhejo" or "stop sending it": the messages or the parcel?
-const STOP_UNCLEAR = /^(?:please )?(?:mat bhejo|mat bhejna|nahi bhejo|mat bhejiye|don'?t send|do not send|stop sending|मत भेजो|मत भेजिए|अब मत भेजो|அனுப்ப வேண்டாம்|அனுப்பாதீர்கள்|leave me alone)(?: (?:it|me|this|these|anymore|please))*$/u;
+const STOP_UNCLEAR = /^(?:please )?(?:mat bhejo|mat bhejna|nahi bhejo|mat bhejiye|don'?t send|do not send|stop sending|मत भेजो|मत भेजिए|अब मत भेजो|அனுப்ப வேண்டாம்|அனுப்ப வேணாம்|அனுப்பாதீர்கள்|அனுப்பாதீங்க|anuppa vend?aa?m|anuppa venaa?m|anuppaa?dh?(?:ee|i)nga|leave me alone|(?:stop disturbing|do not disturb|don'?t disturb)(?: me)?|(?:mujhe )?(?:pareshan|disturb) mat (?:karo|kijiye|kariye)|(?:मुझे )?परेशान मत (?:करो|कीजिए|करिए))(?: (?:it|me|this|these|anymore|please))*$/u;
 
 // Clear requests to stop messages. Nothing else in the message can cancel these.
 const CLEAR = [
@@ -26,7 +31,8 @@ const CLEAR = [
   /\bstop\b.{0,6}\bbhejna\b.{0,8}\bband\b/,
   new RegExp(`${MSG_HI}.{0,14}(?:मत|बंद).{0,12}(?:भेज|कर|कीजिए)`, 'u'),
   new RegExp(`(?:रोको|बंद करो|बंद कीजिए|बंद कर दो|मत भेजो).{0,12}${MSG_HI}`, 'u'),
-  new RegExp(`${MSG_TA}.{0,14}(?:அனுப்பாதீர்|அனுப்பாதே|அனுப்ப வேண்டாம்|நிறுத்த)`, 'u'),
+  new RegExp(`${MSG_TA}.{0,14}(?:அனுப்பாதீ|அனுப்பாதே|அனுப்ப வேண்டாம்|அனுப்ப வேணாம்|நிறுத்த)`, 'u'),
+  new RegExp(`\\b${MSG}\\b.{0,14}\\b(?:anupp?a (?:vend?aa?m|venaa?m)|anupp?aa?dh?(?:e|ee|i)(?:nga)?|niruth\\w*)\\b`),
   // "take me off your list", "remove my number", but not "remove my number and use this one"
   /\b(?:remove me from (?:your|this|the)|(?:remove|delete) my (?:(?:phone|mobile|whatsapp) )?number|take (?:me|my (?:(?:phone|mobile|whatsapp) )?number) off)\b(?!.{0,15}\b(?:use|add|update|put|call|new)\b)/,
   /\b(?:mera|hamara) (?:(?:phone|mobile|whatsapp) )?(?:number|no)\b.{0,20}\b(?:hata\w*|delete|remove|nikal\w*)\b(?!.{0,15}\b(?:naya|doosra|dusra|new|dalo|daalo)\b)/,
@@ -41,7 +47,8 @@ const CLEAR = [
 const LIKELY = [
   new RegExp(`\\b${MSG}\\b.{0,12}\\b(?:na|nahi|nahin)\\b.{0,10}\\b(?:karo|karna|bhejo|bhejna|chahiye)\\b`),
   new RegExp(`${MSG_HI}.{0,12}(?:ना|नहीं).{0,10}(?:भेज|कर|चाहिए)`, 'u'),
-  new RegExp(`${MSG_TA}.{0,6}வேண்டாம்`, 'u'),
+  new RegExp(`${MSG_TA}.{0,6}(?:வேண்டாம்|வேணாம்)`, 'u'),
+  new RegExp(`\\b${MSG}\\b.{0,6}\\b(?:vend?aa?m|venaa?m)\\b`),
 ];
 const NOT_RECEIVED = [
   /\b(?:nahi|nahin|na)\b.{0,12}\b(?:mila|mile|aaya|aya|aata|dekha|dekhe|padha)\b/,
@@ -64,7 +71,8 @@ export function checkStop(raw: string): StopResult {
   if (STOP_UNCLEAR.test(text)) return 'ask';
   const stop = CLEAR.some((r) => r.test(text))
     || (LIKELY.some((r) => r.test(text)) && !NOT_RECEIVED.some((r) => r.test(text)));
-  if (!stop) return 'none';
+  // Calls, not messages, and with something else beside it: ask what they mean.
+  if (!stop) return /(?<!\b(?:don'?t|do not) )\bstop calling\b/.test(text) ? 'ask' : 'none';
   const wantsDelivery = DELIVERY_VERB.test(text) || (DAY.test(text) && PART.test(text));
   return wantsDelivery ? 'ask' : 'opt_out';
 }

@@ -18,13 +18,13 @@ About 18% of cash-on-delivery shipments fail on the first attempt (an NDR, a non
 
 ## 3. Today's process
 
-1. The courier cannot deliver. The TMS creates an NDR.
+1. The courier cannot deliver, and the TMS creates an NDR.
 2. The NDR reaches the desk in a spreadsheet.
 3. An agent calls the customer and often gets no answer.
 4. By then the courier has usually marked the parcel for return.
 5. The parcel goes back, and the brand pays the freight both ways.
 
-**Where it breaks:** between steps 3 and 4. The call comes too late, and most customers do not answer. So the pilot has to write to the customer early, on chat, and put the answer in the TMS before the courier's next run.
+**Where it breaks:** the call comes too late. So the pilot writes to the customer early, on chat, and puts the answer in the TMS before the courier's next run.
 
 ## 4. Metrics
 
@@ -37,7 +37,7 @@ About 18% of cash-on-delivery shipments fail on the first attempt (an NDR, a non
 | First message in 30 minutes | Not given | Everyone | Yes, for new NDRs |
 | Cost per rescue | Not given | Not above ₹10 | Yes, as an estimate |
 
-"Rescued" means that a new delivery is booked in the TMS. **A booking is not a delivery**, and the sandbox does not say if a parcel arrived. All customers in the pilot are simulated, so the numbers show that the tool works, not how real customers will behave.
+"Rescued" means that a new delivery is booked in the TMS. **A booking is not a delivery**, and the sandbox does not say if a parcel arrived. All customers are simulated, so the numbers show that the tool works, not how real customers behave.
 
 ## 5. Scope
 
@@ -46,28 +46,27 @@ About 18% of cash-on-delivery shipments fail on the first attempt (an NDR, a non
 | Out of scope | Why |
 | --- | --- |
 | Real WhatsApp | A web chat tests the same conversation and TMS write |
-| Voice calls | The brief asks for chat. The desk can still call. |
+| Voice calls | The brief asks for chat |
 | Refunds, discounts, free delivery | Nobody may promise them (brief) |
 | Sending payment links | The TMS sends them (call) |
 | Moving a parcel to another city | The risk of a wrong address is high, so a person decides |
 | Return when a customer is silent | After one reminder the chat goes to Ritu's team (call) |
-| Proof that a parcel was delivered | The sandbox has no delivery results |
 
 ## 6. Risks
 
 | Risk | What we do about it |
 | --- | --- |
-| A parcel booked twice, as last quarter | One "yes" makes one write, and every retry uses the same Idempotency-Key. If it stays unclear, a person checks. |
-| Personal data in AI logs | Phone numbers and names are masked. A message with an address is not sent to the AI, but our detector can miss an unusual address. |
-| A promise the brand must pay for | The AI writes no customer text. Every bot reply is a fixed text. |
+| A parcel booked twice, as last quarter | One "yes" makes one write, and retries use the same Idempotency-Key. If it stays unclear, a person checks. |
+| Personal data in AI logs | Phone numbers are masked, and a message with an address is not sent to the AI. Our detector can still miss an unusual name or address. |
+| A promise the brand must pay for | The AI writes no customer text. Bot replies are fixed texts. |
 | A message after STOP | The opt-out is checked again each time a message is saved |
-| The TMS is down | Retries, then "noted, not confirmed yet" to the customer. The bot says "booked" only after the TMS confirms. |
+| The TMS is down | We retry. The bot says "booked" only after the TMS confirms. |
 | The bot misunderstands | The customer sees the exact date or address and must say yes |
 
 ## 7. Open questions, with my assumption for each
 
-1. Are 18% (first-attempt failure) and 31% (RTO) shares of the same orders? *No: fewer orders fail than return, so the bases differ.*
-2. Which hours do the three slots cover? *Morning ends at noon, and evening starts in the late afternoon.*
-3. In the sandbox, a second booking replaces the first. Is production the same? *Yes. Karan should confirm it before a rollout.*
-4. May we message customers at night? *Yes in the pilot, because the brief asks for a message within 30 minutes.*
-5. How long may we keep chats? *Until the pilot ends. For a rollout, Legal should set the period.*
+1. Are 18% (first-attempt failure) and 31% (RTO) shares of the same orders? *No: fewer orders fail than return.*
+2. Which hours do the three slots cover? *Morning ends at noon, evening starts in the late afternoon.*
+3. A second booking replaces the first in the sandbox. Is production the same? *Yes, but Karan should confirm it.*
+4. May we message customers at night? *Yes, because the brief asks for 30 minutes.*
+5. How long may we keep chats? *Until the pilot ends. Then Legal decides.*

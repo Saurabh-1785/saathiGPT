@@ -28,7 +28,7 @@ Read the spec files for the task before writing code. Do not load all of `spec/`
 If the spec is wrong, unclear or contradicts itself, say so and ask. Do not quietly choose something else. When a decision changes, add two lines to `docs/architecture.md`.
 
 `spec/reference/` holds two files:
-- `stop-rules.mjs` is final. Port it to `src/read/stop.ts` without changing its behaviour.
+- `stop-rules.mjs` is where the STOP rules began. `src/read/stop.ts` is now the reference.
 - `local-reader-prototype.mjs` passes the pack and the 60 cases, but it is a prototype. Use its word lists and patterns, and write clean code. Ignore its `stop` function.
 
 ## Pilot dataset
