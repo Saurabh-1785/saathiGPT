@@ -74,6 +74,8 @@ export type Status = {
   sync: { on: boolean; last_webhook_at: string | null; last_success_at: string | null; ndrs_imported: number; import_done: boolean; pages_left: number | null };
   tms: { calls: number; max: number; window_s: number; paused_until: string | null };
   llm: { model: string; off: 'credit' | 'cap' | 'paused' | null; failures_last_hour: number; cost_today_inr: number; cap_inr: number };
+  demo: { on: boolean; failures_today: number; last_failure_at: string | null; last_failure: string | null; backup_until: string | null; backup_max: number };
+  demo_backups_today: number;
   possible_address_leaks: number;
   tms_change_policy: Policy;
 };

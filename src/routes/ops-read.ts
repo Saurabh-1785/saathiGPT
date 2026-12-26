@@ -245,6 +245,7 @@ export function readingRoutes(app: FastifyInstance, d: ReadingDeps, userOf: (req
 
   const saved = perVersion(async () => ({
     possible_address_leaks: await q.possibleAddressLeaks(d.db),
+    demo_backups_today: await q.demoClaimsSince(d.db, new Date(`${istDate()}T00:00:00+05:30`)),
     tms_change_policy: { ...DEFAULT_POLICY, ...(await q.getSetting<Partial<ChangePolicy>>(d.db, 'tms_change_policy')) },
   }));
   app.get('/api/ops/status', async () => ({ version: pkg.version, ...d.status(), ...(await saved()) }));

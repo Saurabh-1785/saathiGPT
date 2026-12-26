@@ -42,6 +42,7 @@ export const chatApi = (token: string) => ({
 });
 
 export type DemoRequest = { reason_code: string; language: 'en' | 'hi' | 'ta' | null; customer_name: string };
-export type DemoResult = { awb: string; chat_url: string; console_url: string };
+// `notice` and `city` come only when the TMS could not make a parcel and the chat uses a saved one.
+export type DemoResult = { awb: string; chat_url: string; console_url: string; notice?: string; city?: string };
 
-export const createDemo = (body: DemoRequest) => call<DemoResult>('POST', '/api/demo/conversations', body);
+export const createDemo = (body: DemoRequest) => call<DemoResult>('POST', '/api/demo/conversations', body, 45_000);

@@ -242,8 +242,8 @@ export function createTmsClient(cfg: { baseUrl: string; timeoutMs: number; fetch
       }
     },
 
-    // The sandbox ignores the Idempotency-Key here (docs/tms-findings.md, check 11),
-    // so this is never retried: a retry could make a second NDR.
+    // One try. The sandbox ignores the Idempotency-Key here (docs/tms-findings.md, check 11), so a retry
+    // can make a second NDR; src/sync/demo.ts decides about that.
     async createSandboxNdr(
       tenant: TmsTenant,
       body: { reason_code: string; language: string | null; customer_name: string },
@@ -251,7 +251,9 @@ export function createTmsClient(cfg: { baseUrl: string; timeoutMs: number; fetch
     ): Promise<S.Ndr> {
       await waitTurn(tenant, opts);
       const r = await send(tenant, 'POST', '/v1/sandbox/ndr', body);
-      if (r.kind !== 'response' || r.status >= 500) throw new TmsError('unavailable', 'sandbox NDR not created');
+      if (r.kind !== 'response') throw new TmsError('unavailable', 'sandbox NDR not created', undefined, r.kind === 'timeout' ? 'timeout' : 'network');
+      if (r.status >= 500) throw new TmsError('unavailable', 'sandbox NDR not created', r.status, errorCode(r.json));
+      if (r.status === 429) tenant.limiter.pause(retryAfterMs(r.headers));
       return parseOrThrow(tenant, r, S.Ndr);
     },
   };

@@ -198,17 +198,27 @@ describe('POST /api/demo/conversations', () => {
     expect(sandboxCalls()).toHaveLength(1);
   });
 
-  it('the TMS fails: 502 tms_unavailable, and the call is never retried', async () => {
+  it('the TMS fails once or twice: the third try makes the NDR, and each failure is logged without the name', async () => {
+    const warn = vi.spyOn(log, 'warn');
     fake.failBefore(1);
+    fake.refuse(1);
+    const res = await demo({ reason_code: 'CUSTOMER_REFUSED', language: 'en', customer_name: 'Meena Iyer' });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().notice).toBeUndefined();
+    expect(sandboxCalls()).toHaveLength(3);
+    expect(await db`select 1 from ndrs`).toHaveLength(1);
+    const failures = warn.mock.calls.filter(([event]) => event === 'demo_create_failed').map(([, fields]) => fields);
+    expect(failures).toMatchObject([{ status: 500, code: 'INTERNAL', count: 1 }, { code: 'network', count: 2 }]);
+    expect(JSON.stringify(failures)).not.toContain('Meena');
+  });
+
+  it('the TMS keeps failing and no saved parcel fits: 502 tms_unavailable after 3 tries, with a clear message', async () => {
+    fake.createFails = 500;
     const res = await demo({ reason_code: 'CUSTOMER_REFUSED', language: 'en', customer_name: 'Test Customer' });
     expect(res.statusCode).toBe(502);
-    expect(res.json().error.code).toBe('tms_unavailable');
-    expect(sandboxCalls()).toHaveLength(1);
+    expect(res.json().error).toEqual({ code: 'tms_unavailable', message: 'The TMS cannot create a test parcel right now, and no spare one is free. Try again in a few minutes.' });
+    expect(sandboxCalls()).toHaveLength(3);
     expect(await db`select 1 from ndrs`).toHaveLength(0);
-
-    fake.refuse(1);
-    expect((await demo({ reason_code: 'CUSTOMER_REFUSED', customer_name: 'Test Customer' })).statusCode).toBe(502);
-    expect(sandboxCalls()).toHaveLength(2);
   });
 
   it('a bad body is 400 and calls nothing', async () => {

@@ -290,6 +290,20 @@ export function createSync(d: SyncDeps) {
       });
     },
 
+    // The backup of the demo page: a saved NDR that src/sync/demo.ts has claimed. Null when the TMS has closed
+    // it, or when the sync or a person started a chat on it a moment ago. The parcel itself is not changed.
+    startDemoOnSaved(n: q.ClaimedNdr, language: 'en' | 'hi' | 'ta' | null, how: CallOptions): Promise<string | null> {
+      return oneAtATime(n.tms_ndr_id, async () => {
+        if (!(await stillOpen(n, undefined, how))) {
+          await q.markNdrClosed(d.db, n.id);
+          return null;
+        }
+        if ((await q.newestNdr(d.db, n.shipment_id))!.has_chat || (await q.shipmentOptedOut(d.db, n.shipment_id))) return null;
+        const { tenantId } = me();
+        return (await d.engine.startConversation({ tenantId, shipmentId: n.shipment_id, ndrId: n.id, source: 'demo', language })).conversationId;
+      });
+    },
+
     // "Start chat" in the console (section 9.7): the customer is contacted now, whatever the brand and
     // the open-chat limit say, but never after STOP, twice for one NDR, or for an NDR the TMS closed.
     async startByHand(shipmentId: string, deadlineAt: number): Promise<string> {

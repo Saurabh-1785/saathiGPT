@@ -91,6 +91,8 @@ describe('GET /status', () => {
       sync: { on: false, last_webhook_at: null, last_success_at: null, ndrs_imported: 0, import_done: false, pages_left: null },
       tms: { calls, max: 28, window_s: 61, paused_until: null },
       llm: { model: 'fake', off: null, failures_last_hour: 0, cost_today_inr: 0, cap_inr: 7 },
+      demo: { on: true, failures_today: 0, last_failure_at: null, last_failure: null, backup_until: null, backup_max: 60 },
+      demo_backups_today: 0,
       possible_address_leaks: 0,
       tms_change_policy: { second_reattempt: 'auto', rto_after_reattempt: 'auto', reattempt_after_rto: 'recent', second_address: 'auto' },
     });

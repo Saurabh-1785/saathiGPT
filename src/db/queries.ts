@@ -1262,6 +1262,45 @@ export async function freeNdrs(db: Db, o: { tenantId: string; brands: string[]; 
     order by n.ndr_id`;
 }
 
+// The backup of the demo page (src/sync/demo.ts): takes one open NDR that nobody was contacted about, so
+// that no other visitor gets it. The lock makes visitors take turns, so the day's limit holds too. Mumbai
+// comes first, because the example address on the page is there.
+const DEMO_CLAIM_LOCK = 26_12_2026;
+export type ClaimedNdr = { id: string; tms_ndr_id: string; shipment_id: string; awb: string; city: string };
+
+export async function claimDemoNdr(
+  db: Db,
+  o: { tenantId: string; brands: string[]; reason: string; dayStart: Date; max: number },
+): Promise<ClaimedNdr | undefined> {
+  return db.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(${DEMO_CLAIM_LOCK})`;
+    if ((await demoClaimsSince(tx, o.dayStart)) >= o.max) return undefined;
+    const [row] = await tx<ClaimedNdr>`
+      update ndrs c set demo_claimed_at = ${now()}
+      from (
+        select n.id, s.awb, s.city
+        from ndrs n join shipments s on s.id = n.shipment_id join brands b on b.key = s.brand_key
+        where n.tenant_id = ${o.tenantId} and n.tms_status = 'open' and n.reason_code = ${o.reason} and n.demo_claimed_at is null
+          and b.name in (select jsonb_array_elements_text(${json(o.brands)}::text::jsonb))
+          and not exists (select 1 from conversations v where v.shipment_id = s.id)
+          and not exists (select 1 from opt_outs x where x.tenant_id = s.tenant_id and x.phone_hash = s.phone_hash)
+        order by s.city = 'Mumbai' desc, n.first_import desc, n.ndr_id desc limit 1) free
+      where c.id = free.id
+      returning c.id, c.ndr_id as tms_ndr_id, c.shipment_id, free.awb, free.city`;
+    return row;
+  });
+}
+
+// No chat was started on it, so it is free again and does not count for the day.
+export async function releaseDemoNdr(db: Db, ndrId: string): Promise<void> {
+  await db`update ndrs set demo_claimed_at = null where id = ${ndrId}`;
+}
+
+export async function demoClaimsSince(db: Db, dayStart: Date): Promise<number> {
+  const [row] = await db<{ n: number }>`select count(*)::int as n from ndrs where demo_claimed_at >= ${dayStart}`;
+  return row!.n;
+}
+
 // The demo chat of an NDR and how many messages its customer has sent.
 export async function demoChat(db: Db, ndrId: string): Promise<{ id: string; turns: number } | undefined> {
   const [row] = await db<{ id: string; turns: number }>`

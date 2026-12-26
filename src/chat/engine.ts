@@ -868,11 +868,13 @@ export function createEngine(deps: EngineDeps) {
 
   async function startConversation(o: {
     tenantId: string; shipmentId: string; ndrId: string; source: 'live' | 'eval' | 'demo'; ndrClosed?: boolean;
+    // Only the demo page's backup gives one: the visitor's choice counts, not the parcel's. Null: by city.
+    language?: 'en' | 'hi' | 'ta' | null;
   }): Promise<{ conversationId: string; messages: string[] }> {
     const s = await q.shipmentForStart(db, o.shipmentId, o.ndrId);
     if (!s) throw new Error('no such shipment');
     const chatToken = randomBytes(32).toString('base64url');
-    const langs = openingLanguages(s.preferred_language, s.city, s.languages) as Lang[];
+    const langs = openingLanguages(o.language === undefined ? s.preferred_language : o.language, s.city, s.languages) as Lang[];
     const base = { tenantId: o.tenantId, shipmentId: o.shipmentId, ndrId: o.ndrId, source: o.source, chatToken, replyLanguage: langs[0]! };
 
     // Row 2: a phone that opted out gets no message.

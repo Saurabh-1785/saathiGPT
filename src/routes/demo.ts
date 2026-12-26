@@ -1,29 +1,41 @@
-// The demo page's one endpoint (section 9.5). No login: it makes a test NDR in our own sandbox
-// tenant and starts its chat. POST /v1/sandbox/ndr ignores the Idempotency-Key, so it is called
-// once and never retried (docs/tms-findings.md, check 11); a failure is a 502.
+// The demo page's one endpoint (section 9.5). No login: src/sync/demo.ts makes a test NDR in our own
+// sandbox tenant, or takes a saved one when the TMS cannot, and starts its chat.
 import rateLimit from '@fastify/rate-limit';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { istDate, now } from '../clock.ts';
+import { istDate } from '../clock.ts';
 import type { Db } from '../db/client.ts';
 import * as q from '../db/queries.ts';
-import type { Sync } from '../sync/poll.ts';
-import { type TmsClient, TmsError, type TmsTenant } from '../tms/client.ts';
+import type { DemoStarter } from '../sync/demo.ts';
+import { type ErrorKind, TmsError } from '../tms/client.ts';
 import { ApiError } from './errors.ts';
 
 export type DemoDeps = {
   enabled: boolean;
   db: Db;
-  tms: TmsClient;
-  ownTenant: () => TmsTenant;
-  sync: Pick<Sync, 'startDemo'>;
-  deadlineMs: number;
+  starter: Pick<DemoStarter, 'start'>;
   // The database answers and the sync knows our own tenant.
   ready: () => Promise<void>;
 };
 
 const PER_HOUR_PER_IP = 20;
 const PER_DAY = 150;
+
+const BACKUP_NOTICE = 'The TMS cannot create a new parcel right now, so this chat uses an existing test parcel. All customers are simulated.';
+
+const BUSY = ['tms_busy', 'Many people are using the demo, and the TMS allows only a few calls a minute. Try again in a minute.'] as const;
+const REFUSED = ['tms_refused', 'The TMS refused this test parcel. Choose another reason or language.'] as const;
+const DOWN = ['tms_unavailable', 'The TMS cannot create a test parcel right now, and no spare one is free. Try again in a few minutes.'] as const;
+const FAILED: Partial<Record<ErrorKind, readonly [string, string]>> = {
+  deadline: BUSY,
+  rejected: REFUSED,
+  key_rejected: ['tms_key_rejected', 'The TMS does not accept our key, so the demo cannot start. Trying again will not help; our team has to fix it.'],
+};
+
+function failed(e: TmsError): ApiError {
+  const [code, message] = e.status === 429 ? BUSY : (FAILED[e.kind] ?? DOWN);
+  return new ApiError(502, code, message);
+}
 
 const DemoBody = z.object({
   reason_code: z.enum(['CUSTOMER_NOT_REACHABLE', 'ADDRESS_ISSUE', 'FUTURE_DELIVERY_REQUESTED', 'CUSTOMER_REFUSED', 'COD_NOT_READY']),
@@ -56,21 +68,16 @@ export async function demoRoutes(app: FastifyInstance, d: DemoDeps): Promise<voi
     await d.ready();
 
     const { reason_code, language, customer_name } = body.data;
-    let ndr;
-    try {
-      ndr = await d.tms.createSandboxNdr(
-        d.ownTenant(),
-        { reason_code, language: language ?? null, customer_name },
-        { priority: 3, deadlineAt: now().getTime() + d.deadlineMs },
-      );
-    } catch (e) {
-      if (e instanceof TmsError) throw new ApiError(502, 'tms_unavailable', 'The TMS did not create the test NDR. Try again in a minute.');
-      throw e;
-    }
-
-    const conversationId = await d.sync.startDemo(ndr);
+    const { conversationId, awb, backupCity } = await d.starter
+      .start({ reason_code, language: language ?? null, customer_name })
+      .catch((e: unknown) => {
+        throw e instanceof TmsError ? failed(e) : e;
+      });
     const token = await q.chatToken(d.db, conversationId);
     reply.status(201);
-    return { awb: ndr.awb, chat_url: `/c/${token}`, console_url: `/ops/conversations/${conversationId}` };
+    return {
+      awb, chat_url: `/c/${token}`, console_url: `/ops/conversations/${conversationId}`,
+      ...(backupCity === undefined ? {} : { notice: BACKUP_NOTICE, city: backupCity }),
+    };
   });
 }

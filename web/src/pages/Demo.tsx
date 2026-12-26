@@ -1,6 +1,6 @@
 // /demo (section 9.5): a judge makes a test NDR in our sandbox tenant and opens its chat.
-// The TMS ignores the Idempotency-Key for test NDRs, so one press makes one call; the button is
-// disabled while it runs and nothing is retried by itself.
+// The server tries again by itself, and uses a saved parcel when the TMS cannot make one; the button is
+// disabled while it runs.
 import { type FormEvent, useState } from 'react';
 import { createDemo, type DemoResult, HttpError } from '../api.ts';
 import { type DemoReason, exampleReply, MUMBAI_PINCODE, weekdayInIndia } from '../demo-examples.ts';
@@ -49,10 +49,9 @@ function Example({ reason, language }: { reason: DemoReason; language: Lang }) {
 }
 
 function problem(e: unknown): string {
-  if (e instanceof HttpError && e.status === 429) return e.message;
-  if (e instanceof HttpError && e.status === 502) return 'The TMS did not create the test NDR. Wait a minute, then press the button again.';
-  if (e instanceof HttpError && e.status === 404) return 'The demo is switched off on this server.';
-  return 'Something went wrong. Check your connection and try again.';
+  if (!(e instanceof HttpError) || e.status === 0) return 'No answer from the server. Check your connection and try again.';
+  if (e.status === 404) return 'The demo is switched off on this server.';
+  return e.message;
 }
 
 export function DemoPage() {
@@ -93,12 +92,15 @@ export function DemoPage() {
       <main className="mx-auto max-w-xl p-4">
         {result ? (
           <section className="rounded-2xl bg-white p-5 shadow-sm">
-            <h2 className="text-lg font-semibold">Test NDR created</h2>
+            <h2 className="text-lg font-semibold">{result.notice ? 'Test parcel ready' : 'Test NDR created'}</h2>
+            {result.notice && <p role="status" className="mt-2 rounded-xl border border-amber/60 bg-amber/10 p-3 text-sm">{result.notice}</p>}
             <p className="mt-1 text-sm text-ink-soft">
               AWB <span className="font-mono">{result.awb}</span>
             </p>
             <div className="mt-4">
-              <Example reason={reason} language={language} />
+              {reason === 'ADDRESS_ISSUE' && result.city && result.city !== 'Mumbai'
+                ? <p className="rounded-xl border border-amber/60 bg-amber/10 p-3 text-sm">This parcel is in {result.city}. When the chat asks for the full address, give one in {result.city}, with a pincode of that city.</p>
+                : <Example reason={reason} language={language} />}
             </div>
             <div className="mt-4 flex flex-col gap-2 sm:flex-row">
               <a href={result.chat_url} className="grid min-h-12 flex-1 place-items-center rounded-2xl bg-amber-deep px-4 font-semibold text-white">

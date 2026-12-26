@@ -68,7 +68,7 @@ function PolicyForm({ saved, isAdmin }: { saved: Policy; isAdmin: boolean }) {
 }
 
 function Cards({ s, isAdmin }: { s: Status; isAdmin: boolean }) {
-  const { sync, tms, llm } = s;
+  const { sync, tms, llm, demo } = s;
   const never = 'None since the app started';
   return (
     <div className="grid gap-3 lg:grid-cols-2">
@@ -92,6 +92,13 @@ function Cards({ s, isAdmin }: { s: Status; isAdmin: boolean }) {
       ]}>
         <p className="mt-2 text-[13px] text-soft">A leak is a message where our detector missed an address and the LLM saw it. It is never sent to the LLM again.</p>
       </Card>
+      <Card title="Demo page" rows={[
+        ['Page', demo.on ? 'On' : 'Off'],
+        ['Failed tries today', String(demo.failures_today)],
+        ['Last failure', demo.last_failure_at ? <><Ago at={demo.last_failure_at} />, {demo.last_failure}</> : never],
+        ['New parcels', demo.backup_until ? `The TMS cannot make them. Saved parcels are used until ${clockTime(demo.backup_until)}` : 'Made by the TMS'],
+        ['Saved parcels used today', `${s.demo_backups_today} of ${demo.backup_max}`],
+      ]} />
       <Card title="App" rows={[['Version', s.version], ['Started', <><Ago at={s.started_at} />, {fullTime(s.started_at)}</>]]} />
       <div className="lg:col-span-2"><Card title="Changes after a confirmed result"><PolicyForm saved={s.tms_change_policy} isAdmin={isAdmin} /></Card></div>
     </div>

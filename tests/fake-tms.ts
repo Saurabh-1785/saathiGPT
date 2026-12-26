@@ -72,6 +72,8 @@ export class FakeTms {
   // still gets its saved answer. true: even a repeated key gets 409; only for R19's "match" branch.
   optOutBeforeReplay = false;
   private counter = 0;
+  // How POST /v1/sandbox/ndr fails until this is null again, as it did on 26 December (docs/tms-findings.md).
+  createFails: number | 'network' | 'hang' | null = null;
 
   readonly baseUrl = 'https://tms.test';
 
@@ -206,6 +208,17 @@ export class FakeTms {
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     const run = () => this.handle(key, method, url, body, idem);
 
+    if (this.createFails !== null && method === 'POST' && url.pathname === '/v1/sandbox/ndr') {
+      if (this.createFails === 'hang') {
+        log.status = 'hung';
+        return aborted;
+      }
+      if (this.createFails === 'network') {
+        log.status = 'dropped';
+        throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
+      }
+      return this.reply(log, this.createFails, { error: { code: this.createFails >= 500 ? 'INTERNAL' : 'REFUSED', message: 'Unexpected error' } });
+    }
     if (write) await this.onWrite?.(++this.writeCount, write);
     else this.onRead?.();
     const fault = this.takeFault(write);

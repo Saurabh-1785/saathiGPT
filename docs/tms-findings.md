@@ -74,6 +74,12 @@ The first import against the probe tenant (24 December, 14:17 to 14:20 UTC, thro
 - At the time of the import, 2,011 existed (the 12th is the check 12 NDR) and 22 were closed: 20 seeded and 2 made, each by a `REATTEMPT_SCHEDULED` or `RTO_CONFIRMED` before 14:17 UTC. 2,011 − 22 = **1,989 open, exactly what the import saved**. The "11 missing" seeded NDRs are the 20 closed seeded ones, less the 9 open made ones that the import also saved.
 - 3 more seeded NDRs were closed at 15:24 to 15:25 UTC, after the import, so the open list now holds 1,987.
 
+## 26 December: test NDRs cannot be created
+
+On Saturday 26 December 2026, `POST /v1/sandbox/ndr` answered **500** `{"code":"INTERNAL","message":"Unexpected error"}` to every call, checked by the owner with curl, outside our app. It was the same with our own key and with the probe key, so it is not our key or our tenant. `GET /v1/ndr` answered 200 on both keys at the same time.
+
+So `/demo` cannot depend on that call. After 3 failed tries it uses a saved open NDR of our own tenant (`src/sync/demo.ts`).
+
 ## Still to check
 
 - A Sunday inside the 3-day window: on Wednesday, Sunday is day +4, so the `BAD_DATE` answer cannot tell "Sunday" from "too far". Repeat on Thursday 24.
