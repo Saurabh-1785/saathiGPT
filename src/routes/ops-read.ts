@@ -39,6 +39,8 @@ export type ReadingDeps = {
   // GO_LIVE_AT and WA_MESSAGE_PRICE_INR, for the metrics.
   goLiveAt: Date;
   messagePriceInr: number;
+  // CHAT_DEADLINE_MS
+  deadlineMs: number;
 };
 
 const NO_SYNC_AFTER_MS = 30 * 60_000;
@@ -200,7 +202,7 @@ export function readingRoutes(app: FastifyInstance, d: ReadingDeps, userOf: (req
   });
 
   app.get('/api/ops/conversations/:id/pincode/:pincode', async (req) => {
-    await d.engine.pincodeCheck(idOf(req), (req.params as { pincode: string }).pincode);
+    await d.engine.pincodeCheck(idOf(req), (req.params as { pincode: string }).pincode, { deadlineAt: now().getTime() + d.deadlineMs });
     return { ok: true };
   });
 

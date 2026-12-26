@@ -95,10 +95,40 @@ describe('7.1 order of checks', () => {
 
   it('6. anything else is masked, then sent to the LLM', async () => {
     const { llm, seen } = spyLlm();
-    const r = await readMessage('Kavya here, call 9876543210, send it day after tomorrow', { customerNames: ['Kavya Sharma'] }, llm);
+    const r = await readMessage('Kavya here, mail kavya@example.com, send it day after tomorrow', { customerNames: ['Kavya Sharma'] }, llm);
     expect(r.route).toBe('llm');
     expect(r.result.source).toBe('llm');
-    expect(seen).toEqual(['[NAME_1] here, call [PHONE_1], send it day after tomorrow']);
+    expect(seen).toEqual(['[NAME_1] here, mail [EMAIL_1], send it day after tomorrow']);
+  });
+
+  it.each([
+    'call 9876543210, send it day after tomorrow', '9.8.1.2.3.4.5.6.7.8 par baat karo, baad mein dekhte hain', 'nine eight one two three four five six seven eight, send it day after tomorrow',
+    'are you a bot? call nine eight one two three four five six seven eight', 'நண்பர் எண் ஒன்பது எட்டு ஒன்று இரண்டு மூன்று நான்கு ஐந்து ஆறு, பிறகு பார்க்கலாம்',
+  ])('3. it may hold a phone number: the local reader handles it, the LLM never sees it: %j', async (t) => {
+    const { llm, seen } = spyLlm();
+    const r = await readMessage(t, { customerNames: [] }, llm);
+    expect(r.route).toBe('local');
+    expect(r.hasAddress).toBe(false);
+    expect(seen).toEqual([]);
+  });
+
+  it('3. single digits with spaces look like a pincode to the address detector, which keeps them from the LLM as well', async () => {
+    const { llm, seen } = spyLlm();
+    expect((await readMessage('ask my wife on 9 8 1 2 3 4 5 6 7 8 once the kids are back', { customerNames: [] }, llm)).route).toBe('local');
+    expect(seen).toEqual([]);
+  });
+
+  it.each(['Rakesh this side, once the kids are back', 'myself Rakesh, once the kids are back', 'Rakesh here, once the kids are back', 'i am rakesh gupta, once the kids are back'])(
+    '3. more ways to say who somebody is: the LLM never sees it: %j', async (t) => {
+      const { llm, seen } = spyLlm();
+      expect((await readMessage(t, { customerNames: ['Priya Sharma'] }, llm)).route).toBe('local');
+      expect(seen).toEqual([]);
+    });
+
+  it.each(['I am not home, once the kids are back', 'nobody is here, once the kids are back'])('6. no introduction, so it is read as before: %j', async (t) => {
+    const { llm, seen } = spyLlm();
+    expect((await readMessage(t, { customerNames: ['Priya Sharma'] }, llm)).route).toBe('llm');
+    expect(seen).toEqual([t]);
   });
 
   it('6. with no LLM (LLM_MODEL=off) the local reader answers', async () => {

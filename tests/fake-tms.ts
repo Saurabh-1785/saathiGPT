@@ -132,6 +132,9 @@ export class FakeTms {
     return this.tenant(key)?.shipments.get(awb);
   }
 
+  // The TMS answers 401 to these keys, and forgets nothing: take a key out and it works again.
+  readonly rejectedKeys = new Set<string>();
+
   // Requests for one path ending, e.g. writesTo('reattempt').
   writesTo(kind: WriteKind): RequestLog[] {
     return this.requests.filter((r) => r.method === 'POST' && r.path.endsWith(`/${kind}`));
@@ -266,7 +269,7 @@ export class FakeTms {
 
   private handle(key: string, method: string, url: URL, body: Json | undefined, idem: string | null): { status: number; body: Json; headers?: Record<string, string> } {
     const t = this.tenant(key);
-    if (!t) return err(401, 'UNAUTHORIZED', 'Missing or invalid API key');
+    if (!t || this.rejectedKeys.has(key)) return err(401, 'UNAUTHORIZED', 'Missing or invalid API key');
     const p = url.pathname;
 
     if (method === 'GET' && p === '/v1/ndr') return this.listNdrs(t, url.searchParams);

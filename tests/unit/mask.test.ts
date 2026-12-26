@@ -91,6 +91,17 @@ describe('digits of every script become 0-9 before anything is masked', () => {
   });
 });
 
+describe('a phone number with dots, spaces or dashes between single digits', () => {
+  it.each(['9.8.1.2.3.4.5.6.7.8', '9 8 1 2 3 4 5 6 7 8', '9-8-1-2-3-4-5-6-7-8', '9 . 8 . 1 . 2 . 3 . 4 . 5 . 6 . 7 . 8', '9 - 8 - 1 - 2 - 3 - 4 - 5 - 6 - 7 - 8', '9–8–1–2–3–4–5–6–7–8', '९.८.१.२.३.४.५.६.७.८', '+91 9 8 1 2 3 4 5 6 7 8', '0 9.8.1.2.3.4.5.6.7.8'])('%j', (phone) => {
+    expect(maskPhones(`call ${phone} please`)).toBe('call 98******78 please');
+    expect(mask(`call ${phone} please`)).toBe('call [PHONE_1] please');
+  });
+
+  it.each(['kal 9.30, 10.30 ya 11.30 baje', 'Flat 604 2, 560034', '26.12.2026', 'floors 6 7 8 9', '1 2 3 4 5 6 7 8 9 0'])('nothing else is hidden from the desk: %j', (text) => {
+    expect(maskPhones(text)).toBe(text);
+  });
+});
+
 describe('introductions: the whole name is masked', () => {
   it.each([
     ['my name is Rakesh Gupta and the guy was rude', 'my name is [NAME_2] and the guy was rude'],
@@ -111,6 +122,18 @@ describe('introductions: the whole name is masked', () => {
     ['நான் பிரியா சர்மா பேசுகிறேன்', 'நான் [NAME_2] பேசுகிறேன்'],
     ['நான் ராகேஷ் பேசுறேன்', 'நான் [NAME_2] பேசுறேன்'],
     ['naan Rakesh pesuren', 'naan [NAME_2] pesuren'],
+    ['Rakesh this side', '[NAME_2] this side'],
+    ['hello sir, rakesh gupta this side, send it later', 'hello sir, [NAME_2] this side, send it later'],
+    ['Hi Rakesh this side', 'Hi [NAME_2] this side'],
+    ['myself Rakesh', 'myself [NAME_2]'],
+    ['hello sir myself rakesh gupta from flat 4', 'hello sir myself [NAME_2] from flat 4'],
+    ['Rakesh here', '[NAME_2] here'],
+    ['ok. Rakesh Gupta here, her husband', 'ok. [NAME_2] here, her husband'],
+    ['rakesh here pls call later', '[NAME_2] here pls call later'],
+    ['i am rakesh gupta', 'i am [NAME_2]'],
+    ["hi i'm rakesh, her brother", "hi i'm [NAME_2], her brother"],
+    ['im rakesh', 'im [NAME_2]'],
+    ['I AM RAKESH GUPTA', 'I AM [NAME_2]'],
   ])('%j', (text, masked) => {
     expect(mask(text)).toBe(masked);
     expect(isIntroduction(mask(text))).toBe(true);
@@ -120,13 +143,23 @@ describe('introductions: the whole name is masked', () => {
     expect(mask('my name is Kavya Gupta', ['Kavya Sharma'])).toBe('my name is [NAME_2]');
   });
 
+  it('the first name of the customer with another last name is an introduction in the new forms too', () => {
+    for (const text of ['Kavya Gupta this side', 'Kavya Gupta here', 'myself Kavya Gupta', 'i am kavya gupta']) {
+      expect(mask(text, ['Kavya Sharma'])).not.toMatch(/gupta/i);
+      expect(isIntroduction(mask(text, ['Kavya Sharma']))).toBe(true);
+    }
+  });
+
   it("an introduction with only the customer's own name is still one", () => {
     expect(isIntroduction(mask('main Kavya Sharma bol rahi hoon', ['Kavya Sharma']))).toBe(true);
     expect(isIntroduction(mask('मेरा नाम Kavya है', ['Kavya Sharma']))).toBe(true);
   });
 
   it.each([
-    'I am not home today', 'my name is wrong on the parcel', 'my name is not on it', 'main kal ghar pe hoon', 'this is the wrong day', 'who is speaking',
+    'I am not home', 'i am at office', 'nobody is here', 'i am home', 'i am busy now', 'i am out of station', "i'm travelling till friday", 'i am waiting since morning', 'i am so angry', 'i am available after 6',
+    'i am free tomorrow', 'i am in a meeting', 'i am the customer', 'i am his wife', 'i am ok with evening', 'im fine with any day', 'i am sick', 'i am ready to pay', 'i am sorry', 'i am unable to talk', 'i am ghar pe', 'I AM NOT HOME', 'i am still waiting',
+    'nobody here', 'no one here to take it', 'come here tomorrow', 'please deliver here', 'send it here', 'same address here', 'i live here', 'not here', 'leave it here', 'everyone here is out', 'is anyone here', 'come this side', 'deliver this side', 'gate is this side',
+    'i will collect it myself', 'i will come myself tomorrow', 'i can pick it up myself after 6', 'myself not home', 'the parcel is here', 'I am not home today', 'my name is wrong on the parcel', 'my name is not on it', 'main kal ghar pe hoon', 'this is the wrong day', 'who is speaking',
     'kal shaam bhej do', 'मैं कल घर पर हूँ', 'मेरा नाम गलत है', 'நான் நாளை வீட்டில் இருப்பேன்', 'கொஞ்சம் பேசணும்', 'koi bol raha tha kal aayega', '[NAME_1] here, call [PHONE_1]', 'Hi [NAME_1], this is Dellivery about your order',
   ])('not an introduction: %j', (text) => {
     expect(isIntroduction(mask(text))).toBe(false);

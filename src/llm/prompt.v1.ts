@@ -126,15 +126,17 @@ export function userMessage(f: PromptFacts, message: MaskedText, at: Date = now(
   ].join('\n');
 }
 
-export type MessageRow = { sender: string; template_key: string | null; body_masked: string; has_address: boolean };
+// `has_phone`: the message may hold a phone number (src/read/phone-number.ts).
+export type MessageRow = { sender: string; template_key: string | null; body_masked: string; has_address: boolean; has_phone?: boolean };
 
 // Our own messages are sent as their template key, never as text: the texts hold the
 // customer's name, city, pincode and address read-back. A customer message with an
-// address, or one that says who they are, is never sent, not even masked.
+// address or a phone number, or one that says who they are, is never sent, not even masked.
 export function historyLines(rows: MessageRow[]): HistoryLine[] {
   return rows.map((m) => {
     if (m.sender !== 'customer') return { from: 'us', text: `[${m.template_key ?? 'message from our team'}]` };
     if (m.has_address) return { from: 'customer', text: '[ADDRESS MESSAGE]' };
+    if (m.has_phone) return { from: 'customer', text: '[NUMBER MESSAGE]' };
     return { from: 'customer', text: isIntroduction(m.body_masked) ? '[INTRODUCTION]' : noTags(m.body_masked) };
   });
 }

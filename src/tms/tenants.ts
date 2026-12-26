@@ -44,8 +44,9 @@ export function createTenants(o: { db: Db; cipher: Cipher; limits: { max: number
   function remember(id: string, t: TmsTenant): void {
     t.onKeyRejected = (status) => {
       log.error('tms_key_rejected', { status });
+      // Saved once: the sync runs into the same refusal every 10 minutes, and must not wake the database for it.
+      if (t.rejectedAt === undefined) void q.setTenantKeyStatus(o.db, id, 'rejected').catch(() => {});
       t.rejectedAt = now().getTime();
-      void q.setTenantKeyStatus(o.db, id, 'rejected').catch(() => {});
     };
     ids.set(id, t);
   }

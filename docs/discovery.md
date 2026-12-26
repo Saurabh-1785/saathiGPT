@@ -57,7 +57,7 @@ About 18% of cash-on-delivery shipments fail on the first attempt (an NDR, a non
 | Risk | What we do about it |
 | --- | --- |
 | A parcel booked twice, as last quarter | One "yes" makes one write, and retries use the same Idempotency-Key. If it stays unclear, a person checks. |
-| Personal data in AI logs | Phone numbers are masked, and a message with an address is not sent to the AI. Our detector can still miss an unusual name or address. |
+| Personal data in AI logs | A message with an address, a phone number or an introduction is not sent to the AI. Our detector can still miss an unusual address, or a name in the middle of a sentence. |
 | A promise the brand must pay for | The AI writes no customer text. Bot replies are fixed texts. |
 | A message after STOP | The opt-out is checked again each time a message is saved |
 | The TMS is down | We retry. The bot says "booked" only after the TMS confirms. |

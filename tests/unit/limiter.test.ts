@@ -120,4 +120,10 @@ describe('429 and deadlines', () => {
     await vi.advanceTimersByTimeAsync(61_000);
     expect(limiter.sentInWindow()).toBe(0);
   });
+
+  it('a call whose deadline is over is not let through, even when the window is empty', async () => {
+    const limiter = new Limiter(opts);
+    await expect(limiter.acquire(1, now().getTime() - 1)).rejects.toBeInstanceOf(DeadlineError);
+    expect(limiter.sentInWindow()).toBe(0);
+  });
 });

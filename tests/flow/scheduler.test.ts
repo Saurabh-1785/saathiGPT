@@ -379,10 +379,9 @@ describe('an opt-out is never given up', () => {
 
     await downFor(3 * HOUR);
 
-    // About 14 minutes of retries as for every write, then once an hour.
+    // About 14 minutes of retries as for every write, then once at every full hour: 11:00, 12:00 and 13:00 in India.
     const late = optOuts().filter((r) => r.at - start > 20 * MIN);
-    expect(late).toHaveLength(2);
-    expect(Math.abs(late[1]!.at - late[0]!.at - HOUR)).toBeLessThan(MIN);
+    expect(late.map((r) => new Date(r.at).toISOString().slice(11, 16))).toEqual(['05:30', '06:30', '07:30']);
     expect(await problems()).toEqual([['reattempt', 'needs_human'], ['reattempt', 'needs_human'], ['opt_out', 'unknown']]);
     expect((await optOutRow()).next_attempt_at!.getTime() - now().getTime()).toBeLessThanOrEqual(HOUR);
     const asked = reattempts().length;

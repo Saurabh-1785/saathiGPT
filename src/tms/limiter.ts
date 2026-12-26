@@ -27,9 +27,10 @@ export class Limiter {
     this.opts = opts;
   }
 
-  // Resolves when this call may be sent. Rejects with DeadlineError if `deadlineAt` comes first.
+  // Resolves when this call may be sent. Rejects with DeadlineError if `deadlineAt` comes first or is over.
   acquire(priority: Priority, deadlineAt?: number): Promise<void> {
     return new Promise((resolve, reject) => {
+      if (deadlineAt !== undefined && deadlineAt <= now().getTime()) return reject(new DeadlineError());
       const w: Waiter = { priority, order: this.order++, resolve, reject };
       if (deadlineAt !== undefined) {
         w.timer = setTimeout(() => {

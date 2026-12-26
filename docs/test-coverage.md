@@ -81,7 +81,7 @@ All in [hooks.test.ts](../tests/hooks.test.ts).
 | Message: 400 `invalid_request` | [hooks.test.ts](../tests/hooks.test.ts): 400 invalid_request when text |  | Pass |
 | Message: 404 `not_found` | [hooks.test.ts](../tests/hooks.test.ts): 404 not_found for an unknown id |  | Pass |
 | Message: 409 `conversation_superseded` | [hooks.test.ts](../tests/hooks.test.ts): the same AWB again after the customer wrote |  | Pass |
-| Message: 413 | [hooks.test.ts](../tests/hooks.test.ts): 413 body_too_large over 4 KB, and nothing is saved | New | Pass |
+| Message: 413 | [hooks.test.ts](../tests/hooks.test.ts): 413 body_too_large over 16 KB, and nothing is saved | New | Pass |
 | Message: `[]` after STOP | [hooks.test.ts](../tests/hooks.test.ts): after STOP every answer is an empty list |  | Pass |
 | Message: `[]` while a person has the chat | [hooks.test.ts](../tests/hooks.test.ts): while a person has taken over |  | Pass |
 | Message: `[]` after a second abusive message | [hooks.test.ts](../tests/hooks.test.ts): a second abusive message | New | Pass |

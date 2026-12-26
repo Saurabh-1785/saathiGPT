@@ -6,7 +6,7 @@ import type { TimelineEvent, Write } from '../../web/src/ops-api.ts';
 import { answersOf, describe, statusOf } from '../../web/src/timeline-text.ts';
 import { NO_DATA, rateText, rupeesText, spanText } from '../../web/src/metrics-text.ts';
 import { leaveQuestion, needsActionHint } from '../../web/src/takeover-text.ts';
-import { ago, changeText, fullTime, SOURCE, STATE } from '../../web/src/words.ts';
+import { ago, changeText, fullTime, handledBy, SOURCE, STATE } from '../../web/src/words.ts';
 
 const event = (type: string, o: Partial<TimelineEvent> = {}): TimelineEvent => ({ id: '1', type, actor: 'agent', by: null, at: '2026-12-24T04:30:00Z', data: {}, write: null, text: null, ...o });
 const write = (o: Partial<Write> = {}): Write => ({
@@ -55,6 +55,15 @@ group('timeline', () => {
 group('source', () => {
   it('a demo chat is called simulated', () => {
     expect(SOURCE).toEqual({ live: 'Live', demo: 'Demo (simulated)', eval: 'Test hook' });
+  });
+});
+
+group('handled by', () => {
+  it('a chat that needs a person and has none is handled by nobody yet, not by the bot', () => {
+    expect(handledBy({ state: 'needs_human', mode: 'agent', holder: null })).toBe('Nobody yet');
+    expect(handledBy({ state: 'needs_human', mode: 'human', holder: 'Asha' })).toBe('Asha');
+    expect(handledBy({ state: 'collecting', mode: 'agent', holder: null })).toBe('Bot');
+    expect(handledBy({ state: 'collecting', mode: 'human', holder: 'Asha' })).toBe('Asha');
   });
 });
 

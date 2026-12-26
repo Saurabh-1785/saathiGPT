@@ -39,7 +39,7 @@ function Header({ chat, me }: { chat: Detail; me: Me }) {
   const state = STATE[chat.state] ?? { label: chat.state, tone: 'plain' as const };
   const why = chat.state === 'needs_human' ? say(HANDOFF, chat.handoff_reason) : chat.state === 'closed' ? say(CLOSED, chat.close_reason) : chat.state === 'resolved' ? say(OUTCOME, chat.outcome) : '';
   const finished = chat.state === 'closed' || chat.state === 'opted_out';
-  const handledBy = chat.mode === 'human' ? `Handled by ${chat.held_by_me ? 'you' : chat.holder}` : finished ? '' : 'Handled by the bot';
+  const handledBy = chat.mode === 'human' ? `Handled by ${chat.held_by_me ? 'you' : chat.holder}` : finished ? '' : chat.state === 'needs_human' ? 'Handled by nobody yet' : 'Handled by the bot';
   const error = takeOver.error ?? handBack.error;
   return (
     <div className="shrink-0 border-b border-line bg-white px-4 py-2.5">

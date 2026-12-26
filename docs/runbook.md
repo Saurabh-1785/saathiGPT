@@ -13,18 +13,19 @@
 ## The TMS is failing
 
 - **You see:** customers get "noted, not confirmed yet"; **TMS problems** shows rows under "Retrying"; after 30 minutes without a successful sync there is a red bar.
-- **The app does this alone:** it retries for about 14 minutes with the same key, then reads the shipment back. What is still unclear goes to a person. A STOP is repeated once an hour until the TMS confirms it.
+- **The app does this alone:** it retries a booking for about 14 minutes with the same key, then reads the shipment back. What is still unclear goes to a person. Only a STOP is repeated after that, at every full hour, until the TMS confirms it. While the TMS refuses connections, nothing was sent, so a booking is tried again every minute and does not go to a person.
 - **You do:** wait and tell the TMS team. Later, go through "Needs checking" (see "A write is unclear").
 
 ## The demo cannot make a parcel
 
-- After 3 failed tries the demo uses a saved parcel, and for the next 5 minutes it does not ask the TMS. **Status**, card "Demo page", shows the last failure and how many of the 60 saved parcels for the day are used. On 26 December the TMS answered 500 to every request, so this backup is in real use.
+- After 3 failed tries the demo uses a saved parcel, and for the next 5 minutes it does not ask the TMS. **Status**, card "Demo page", shows the last failure and how many of the 60 saved parcels for the day are used. On 26 December the TMS answered 500 to every new test parcel for about five hours, so this backup was in real use.
 - "No spare one is free" means that no saved parcel fits this failure reason, or that all 60 are used. Try another reason, or wait until the next day. One visitor can start 20 demo chats an hour, and all visitors together 150 a day.
 
 ## The TMS key is rejected
 
-- **You see:** the red bar "The TMS refuses our key". The sync, the demo and all writes on our key stop. The test hooks still work, because they use the caller's key.
-- **If the same key works again:** do nothing. Waiting writes go out by themselves. If `TMS_API_KEY` was changed by mistake, put the old value back and restart.
+- **You see:** the red bar "The TMS refuses our key". The sync and the demo stop. The test hooks still work, because they use the caller's key.
+- **What happens to the writes:** nothing is lost. Customers get "noted, not confirmed yet". Every waiting booking and STOP is tried once at each full hour, with its own Idempotency-Key, however long it takes. The chat shows "Waiting for the TMS"; **TMS problems** lists only those that may have reached the TMS before the key was rejected. The timeline shows the first try only. Two kinds go to a person: a booking whose slot has closed by the time the key works again, and, after a restart of the app, a change that may have reached the TMS more than 15 minutes earlier.
+- **If the same key works again:** do nothing. Waiting writes go out by themselves at the next full hour. If `TMS_API_KEY` was changed by mistake, put the old value back and restart.
 - **If you get a different key:** changing `TMS_API_KEY` alone is **not enough**; the log then says `own_tenant_failed`, and the demo and the sync stay off. Do this:
 
 1. In `.env` on your computer, set `NEW_TMS_API_KEY`. `DATABASE_URL` and `ENCRYPTION_KEY` must be those of the live app.

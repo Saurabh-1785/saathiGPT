@@ -227,4 +227,14 @@ describe('other calls', () => {
     expect(ndr.reason_code).toBe('ADDRESS_ISSUE');
     expect(fake.requests).toHaveLength(2);
   });
+
+  it('a read has its answer or an error by the deadline, also when the last call hangs', async () => {
+    const start = now().getTime();
+    fake.hang(60_000, 9);
+    let at = 0;
+    const read = tms.checkPincode(tenant, '411001', { priority: 2, deadlineAt: start + 7000 }).finally(() => (at = now().getTime() - start));
+    await expect(run(read)).rejects.toBeInstanceOf(TmsError);
+    expect(at).toBeLessThanOrEqual(7000);
+    expect(fake.requests.length).toBeGreaterThan(1);
+  });
 });

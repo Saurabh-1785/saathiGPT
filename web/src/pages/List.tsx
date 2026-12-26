@@ -7,7 +7,7 @@ import { Ago, Button, Empty, Failed, Loading, Pager, StatusLabel } from '../comp
 import { apiQuery, FILTERS, viewOf, VIEWS, withFilter } from '../list-query.ts';
 import { opsApi, type Row } from '../ops-api.ts';
 import { linkTo } from '../router.ts';
-import { CLOSED, HANDOFF, LANGUAGE, OUTCOME, REASON, say, STATE } from '../words.ts';
+import { CLOSED, HANDOFF, handledBy, LANGUAGE, OUTCOME, REASON, say, STATE } from '../words.ts';
 
 const open = (r: Row) => linkTo(`/ops/conversations/${r.id}`);
 
@@ -29,9 +29,9 @@ function LastMessage({ r }: { r: Row }) {
 }
 
 const Waiting = ({ r }: { r: Row }) => (r.waiting_since ? <span className="font-semibold whitespace-nowrap tabular-nums"><Ago at={r.waiting_since} bare /></span> : <span className="text-soft">Not waiting</span>);
-const holder = (r: Row) => (r.mode === 'human' ? r.holder : 'Bot');
 
-const TH = 'sticky top-0 border-b border-line bg-paper px-3 py-2 text-left text-[13px] font-semibold text-soft';
+// Above the rows, whose links are positioned too, and below the menu of the page header (z-20).
+const TH = 'sticky top-0 z-10 border-b border-line bg-paper px-3 py-2 text-left text-[13px] font-semibold text-soft';
 const TD = 'border-b border-line px-3 py-2.5 align-top';
 
 function Table({ rows }: { rows: Row[] }) {
@@ -57,7 +57,7 @@ function Table({ rows }: { rows: Row[] }) {
             <td className={TD}><Status r={r} /></td>
             <td className={TD}><LastMessage r={r} /></td>
             <td className={TD}><Waiting r={r} /></td>
-            <td className={`${TD} wrap-anywhere`}>{holder(r)}</td>
+            <td className={`${TD} wrap-anywhere`}>{handledBy(r)}</td>
           </tr>
         ))}
       </tbody>
@@ -77,7 +77,7 @@ function Cards({ rows }: { rows: Row[] }) {
           <p className="text-[13px] text-soft">{r.awb}, {r.brand}</p>
           <div className="mt-2 flex items-start justify-between gap-3">
             <Status r={r} />
-            <span className="text-right text-[13px] text-soft">{say(LANGUAGE, r.language)}<br />{holder(r)}</span>
+            <span className="text-right text-[13px] text-soft">{say(LANGUAGE, r.language)}<br />{handledBy(r)}</span>
           </div>
           <p className="mt-2">{say(REASON, r.reason_code)}</p>
           <p className="mt-1 text-[13px] text-soft"><LastMessage r={r} /></p>

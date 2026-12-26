@@ -2,7 +2,8 @@
 // and no daylight saving, so Indian dates are the UTC parts of (time + 5 h 30 min).
 
 const IST_OFFSET_MS = 330 * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 
 let source: () => Date = () => new Date();
 
@@ -44,6 +45,11 @@ export function istHour(at: Date = now()): number {
 export function istMinutes(at: Date = now()): number {
   const s = shifted(at);
   return s.getUTCHours() * 60 + s.getUTCMinutes();
+}
+
+// The next full hour in India, always later than `at`. What waits for it wakes the database together.
+export function nextFullHour(at: Date = now()): Date {
+  return new Date((Math.floor(shifted(at).getTime() / HOUR_MS) + 1) * HOUR_MS - IST_OFFSET_MS);
 }
 
 export function addDays(day: string, n: number): string {

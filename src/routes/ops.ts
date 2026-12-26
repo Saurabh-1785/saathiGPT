@@ -24,7 +24,6 @@ export type OpsDeps = ReadingDeps & {
   tenantFor: (tenantId: string) => Promise<TmsTenant>;
   cipher: Cipher;
   sessions: Sessions;
-  deadlineMs: number;
   ready: () => Promise<void>;
   // Also knows our own tenant; needed to start a chat.
   syncReady: () => Promise<void>;

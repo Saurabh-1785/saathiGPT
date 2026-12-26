@@ -8,10 +8,11 @@
 //   and no new automatic write is accepted while one is unknown or needs_human (policy.ts).
 // - The lease is renewed before every call; a copy that lost it does not send or save.
 // - When retries run out we read the shipment back. If it is still unclear, a person decides.
-//   Only an opt-out goes on: once an hour, with its key, until the TMS confirms it. Twice is harmless.
+//   Only an opt-out goes on: at every full hour, with its key, until the TMS confirms it. Twice is harmless.
+// - While the TMS refuses our key, every write waits for the next full hour, with its key.
 // - In the background the scheduler retries the same row, with the same key, and claims it first,
 //   so two app copies never send it at the same time.
-import { now } from '../clock.ts';
+import { nextFullHour, now } from '../clock.ts';
 import { heldChat, inProgress, Refusal } from '../chat/refusal.ts';
 import { canMove, type State } from '../chat/states.ts';
 import type { Db } from '../db/client.ts';
@@ -54,8 +55,8 @@ export const DEFAULT_TIMING: Timing = {
 // First background retry after the request gave up (section 5.4). The scheduler does the rest.
 export const BACKGROUND_FIRST_WAIT_MS = 30_000;
 const BACKGROUND_TRIES = 5;
-// After those, an opt-out is tried this often (docs/architecture.md, 26 December).
-const OPT_OUT_EVERY_MS = 60 * 60_000;
+// The TMS did not take the connection, so nothing was sent. The next background try comes this much later.
+const REFUSED_WAIT_MS = 60_000;
 // A row in `sending` is checked this long after the call started, in case no result is ever saved.
 const SENDING_CHECK_MS = 30_000;
 // How long a background run may keep a claimed row before another copy may take it.
@@ -327,6 +328,10 @@ export function createWriteService(deps: {
     let optedOut = false;
     let attempts = w.attempts;
     let lastProblem: string | null = null;
+    // A background try that only repeats the last one adds nothing to the timeline, however long the outage
+    // lasts: the key or the connection was refused before too, or it is one of the hourly tries of an opt-out.
+    const repeats = ctx.background === true && (w.kind === 'opt_out' && w.background_tries >= BACKGROUND_TRIES
+      || w.last_error === 'key_rejected' || (w.last_error === 'refused' && w.kind !== 'opt_out'));
 
     const event = (type: string, actor: 'agent' | 'tms' | 'worker', data: Record<string, unknown>) =>
       q.insertEvent(db, {
@@ -348,9 +353,11 @@ export function createWriteService(deps: {
       if (lease && !(await locks.renew(lease))) return false;
       await q.markWriteSending(db, id, lease?.fence ?? null, new Date(now().getTime() + SENDING_CHECK_MS));
       attempts++;
-      await event(attempts === 1 ? 'tms_write_started' : 'tms_write_retry', 'agent', {
-        try: attempts, reason: lastProblem, ...(ctx.background ? { phase: 'background' } : {}),
-      });
+      if (!repeats) {
+        await event(attempts === 1 ? 'tms_write_started' : 'tms_write_retry', 'agent', {
+          try: attempts, reason: lastProblem, ...(ctx.background ? { phase: 'background' } : {}),
+        });
+      }
       return true;
     };
 
@@ -369,10 +376,10 @@ export function createWriteService(deps: {
           beforeSend: lease ? () => locks.renew(lease) : undefined,
         });
         const result = compareWithTms(w.kind, w.body, shipment);
-        await event('tms_readback', 'worker', { result });
+        if (!repeats) await event('tms_readback', 'worker', { result });
         return { match: result === 'match', shipment };
       } catch {
-        await event('tms_readback', 'worker', { result: 'cannot_tell' });
+        if (!repeats) await event('tms_readback', 'worker', { result: 'cannot_tell' });
         return { match: false };
       }
     };
@@ -476,12 +483,13 @@ export function createWriteService(deps: {
           await save({
             status: unclear ? 'unknown' : 'queued',
             undoAttempt: true,
-            nextAttemptAt: new Date(now().getTime() + (res.retryAfterMs ?? 0)),
+            nextAttemptAt: new Date(now().getTime() + (res.retryAfterMs ?? REFUSED_WAIT_MS)),
+            ...(res.reason === 'refused' ? { lastError: res.reason } : {}),
           });
           continue;
 
         case 'key_rejected':
-          await save({ status: unclear ? 'unknown' : 'queued', undoAttempt: true, lastHttp: res.status, lastError: 'key_rejected' });
+          await save({ status: unclear ? 'unknown' : 'queued', undoAttempt: true, lastHttp: res.status, lastError: 'key_rejected', nextAttemptAt: nextFullHour() });
           await q.setTenantKeyStatus(db, w.tenant_id, 'rejected');
           log.error('tms_key_rejected', { status: res.status });
           return current(id, optedOut);
@@ -503,7 +511,7 @@ export function createWriteService(deps: {
       const rb = await readBack();
       if (rb.match) return confirm(rb.shipment!, 'readback');
       if (w.kind !== 'opt_out') return giveUp('retries_used_up');
-      await save({ status: 'unknown', nextAttemptAt: new Date(now().getTime() + OPT_OUT_EVERY_MS) });
+      await save({ status: 'unknown', nextAttemptAt: nextFullHour() });
       return current(id, optedOut);
     }
     if (now().getTime() <= (ctx.once ? ctx.deadlineAt : readbackBy)) {

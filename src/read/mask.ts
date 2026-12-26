@@ -9,7 +9,9 @@ export type MaskedText = string & { readonly [maskedBrand]: true };
 const LINK = /\b(?:https?:\/\/|www\.)\S+/giu;
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/giu;
 const UPI = /[\w.-]+@[a-z]+\b(?!\.)/giu;
-const PHONE = /(?<!\d)(?:\+?91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?!\d)/gu;
+// "98123 45678", or dots, spaces or dashes between single digits: "9.8.1.2.3.4.5.6.7.8".
+const GAP = '[\\s.\\-\u2010-\u2015]{1,3}';
+const PHONE = new RegExp(`(?<!\\d)(?:(?:\\+?91[\\s-]?|0)?[6-9]\\d{4}[\\s-]?\\d{5}|(?:(?:\\+?91|0)${GAP})?[6-9](?:${GAP}\\d){9})(?!\\d)`, 'gu');
 // Letters and digits together, 8 or more characters, at least 4 of them digits.
 const ID = /\b(?=(?:[a-z]*\d){4})(?=[a-z0-9]*[a-z])[a-z0-9]{8,}\b/giu;
 const NUMBER = /(?<!\d)\d(?:[\s-]?\d){3,}(?!\d)/gu;
@@ -36,6 +38,28 @@ const after = (lead: string) => re(`(${START}(?:${lead})\\s+)((?!(?:${NOT_NAME})
 // person's name: the customer's own name alone ("This is [NAME_1]") says nothing more once it is masked.
 const CAPITALS = '(?:\\[NAME_(?!1\\])\\d+\\]|(?:\\[NAME_1\\]\\s+)?(?!Dellivery\\b)\\p{Lu}\\p{Ll}+(?:\\s+\\p{Lu}\\p{Ll}+){0,3})';
 
+// Ordinary words that stand where a name would: "i am busy", "nobody here", "myself after 6". In small letters
+// nothing else tells them from a name. A word missing here only keeps that message from the LLM.
+const GREETING = 'hi+|hello|helo|hey|dear|namaste|namaskar|vanakkam|yes|yeah|yep|haan|ha|ok|okay|okey|sir|madam|maam|mam|bhai|bhaiya|ji|sorry|thanks|morning|afternoon|evening|night|good';
+const NO_NAME = `${NOT_NAME}|${GREETING}|\\p{L}{2,}ing|` +
+  'am|are|were|be|been|he|she|they|its|me|us|our|your|their|there|then|than|that|these|those|what|who|whom|when|where|why|how|which|if|because|as|or|so|too|very|really|just|only|also|even|still|again|' +
+  'no|none|nobody|noone|one|someone|somebody|anyone|anybody|everyone|everybody|all|any|both|some|other|another|same|such|much|more|most|less|little|bit|quite|pretty|almost|about|like|' +
+  'now|today|tomorrow|tmrw|tonight|yesterday|later|soon|early|late|always|never|already|currently|presently|usually|mostly|actually|probably|maybe|definitely|absolutely|completely|totally|extremely|seriously|honestly|sometimes|' +
+  'sunday|monday|tuesday|wednesday|thursday|friday|saturday|weekend|weekends|weekdays|daily|after|before|by|till|until|since|once|instead|during|between|around|near|nearby|next|over|under|up|down|off|out|away|back|inside|outside|with|without|through|' +
+  'home|house|flat|room|gate|door|shop|office|work|duty|hospital|school|college|hostel|hotel|town|city|village|station|abroad|somewhere|anywhere|nowhere|place|address|location|area|building|floor|side|left|right|' +
+  'busy|free|available|unavailable|ready|sure|unsure|fine|well|better|great|cool|happy|unhappy|glad|sad|angry|upset|annoyed|irritated|frustrated|disappointed|worried|afraid|scared|confused|bored|tired|fed|sick|ill|unwell|pregnant|hungry|' +
+  'able|unable|alone|stuck|gone|done|finished|interested|flexible|comfortable|aware|unaware|certain|serious|desperate|grateful|thankful|pleased|shocked|surprised|married|old|new|poor|broke|disabled|allergic|' +
+  'customer|owner|tenant|resident|student|doctor|teacher|driver|patient|security|guard|watchman|neighbou?r|family|people|kids?|child|children|baby|wife|husband|mother|father|mom|mum|dad|parents|brother|sister|son|daughter|friend|uncle|aunty?|' +
+  'come|came|comes|go|went|bring|leave|keep|kept|drop|put|give|get|take|stay|stays|wait|stop|reply|write|type|click|press|sign|live|lives|lived|works?|need|want|have|has|had|do|does|did|will|would|can|could|shall|should|must|may|might|let|use|' +
+  'parcel|package|order|item|product|box|delivery|courier|boy|guy|man|person|agent|team|staff|service|message|number|phone|money|cash|card|upi|payment|rain|water|traffic|strike|lockdown|problem|issue|emergency|wedding|function|holiday|' +
+  'ghar|bahar|gaon|idhar|yahan|wahan|abhi|toh|bhi|pe|par|koi|sab|log|nhi';
+const N = `(?!(?:${NO_NAME})${END})${NAME_WORD}`;
+const SOME_NAME = `${N}(?:\\s+${N}){0,2}`;
+// The customer's own name alone, already masked, says nothing more.
+const OWN_NAME_ONLY = `\\[NAME_1\\](?!\\s+${N})`;
+// The beginning of a sentence, a greeting in front of it included.
+const SENTENCE = `(?<=(?:^|[.!?,;:।\\n]|${START}(?:${GREETING}))\\s*)`;
+
 const INTRODUCTIONS = [
   between('this is', 'speaking'),
   between('main|mai|mein|me|hum', 'bol(?:\\s+)?(?:raha|rahi|rahe|rha|rhi|rhe)'),
@@ -47,6 +71,12 @@ const INTRODUCTIONS = [
   between('naan|nan', 'pesuren|pesaren|pesugiren|pesugiraen|pesuraen'),
   after("my name is|my name's|(?:mera|hamara) (?:shubh )?na+m|(?:मेरा|हमारा) (?:शुभ )?नाम|(?:என்|எனது|என்னோட) (?:பெயர்|பேர்|பேரு)|en (?:peyar|peru)"),
   re(`(\\b(?:[Tt]his is|[Ii] am|[Ii]'m)\\s+)(${CAPITALS})`, 'gu'),
+  // "i am rakesh gupta"
+  re(`(${START}(?:i am|i['’]?m|iam)\\s+)((?!${OWN_NAME_ONLY})${SOME_NAME})`),
+  // "Rakesh here", "Rakesh this side"
+  re(`(${SENTENCE})((?!${OWN_NAME_ONLY})${SOME_NAME})(?=\\s+(?:here|this side)${END})`),
+  // "myself Rakesh", but not "I will collect it myself"
+  re(`((?<!${START}(?:it|up|by|for|to|will|can|come|collect)\\s+)${START}myself\\s+)((?!${OWN_NAME_ONLY})${SOME_NAME})`),
 ];
 
 // Does the customer, or somebody for them, say who they are? Asked of the masked text, so an earlier

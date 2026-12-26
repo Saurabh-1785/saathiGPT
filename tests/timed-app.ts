@@ -21,11 +21,13 @@ const ENV: Record<string, string> = {
   EVAL_HOOKS_ENABLED: 'true', SHARED_TEST_PHONES: SHARED_PHONE, LLM_MODEL: 'off', SYNC_ENABLED: 'false',
 };
 
-// Counts the queries that are running now.
+// Counts the queries that are running now, and keeps the time of each.
 function counting(db: Db) {
   let running = 0;
+  const times: number[] = [];
   const run = async <T>(work: Promise<T>): Promise<T> => {
     running++;
+    times.push(Date.now());
     try {
       return await work;
     } finally {
@@ -38,17 +40,17 @@ function counting(db: Db) {
     begin: <T>(fn: (tx: Db) => Promise<T>) => run(db.begin(fn)),
     unsafe: (text: string) => run(db.unsafe(text)), end: db.end,
   }) as Db;
-  return { db: counted, busy: () => running > 0 };
+  return { db: counted, busy: () => running > 0, times };
 }
 
-export async function timedApp(iso = WED_10) {
+export async function timedApp(iso = WED_10, env: Record<string, string> = {}) {
   const raw = await testDb();
   vi.useFakeTimers({ now: new Date(iso), toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   useRealClock();
-  const { db, busy } = counting(raw);
+  const { db, busy, times } = counting(raw);
   const fake = new FakeTms();
   for (const key of ['tms_own_key', KEY_A, KEY_B]) fake.addTenant(key);
-  const services = createServices({ config: loadConfig(ENV), db, tmsFetch: fake.fetch, instanceId: 'timed' });
+  const services = createServices({ config: loadConfig({ ...ENV, ...env }), db, tmsFetch: fake.fetch, instanceId: 'timed' });
   const app = buildServer(services);
 
   // Everything that can run without time passing has run.
@@ -105,8 +107,14 @@ export async function timedApp(iso = WED_10) {
     };
   }
 
+  // The times at which the database had to wake up since `from`: Neon sleeps after 5 minutes with no query.
+  function wakeUps(from: number): number[] {
+    const since = times.filter((t) => t >= from);
+    return since.filter((t, i) => i === 0 || t - since[i - 1]! > 5 * 60_000);
+  }
+
   return {
-    db: raw, fake, app, services, done, pass, post, chat,
+    db: raw, fake, app, services, done, pass, post, chat, wakeUps,
     end: async () => {
       services.stop();
       await app.close();
@@ -120,10 +128,10 @@ export type TimedApp = Awaited<ReturnType<typeof timedApp>>;
 export type TimedChat = Awaited<ReturnType<TimedApp['chat']>>;
 
 // One app per test. No test may break the TMS limit.
-export function useTimedApp(iso?: string): () => TimedApp {
+export function useTimedApp(iso?: string, env?: Record<string, string>): () => TimedApp {
   let a: TimedApp;
   beforeEach(async () => {
-    a = await timedApp(iso);
+    a = await timedApp(iso, env);
   });
   afterEach(async () => {
     const breaks = a.fake.limitBreaks;

@@ -16,6 +16,7 @@ export type TmsTenant = {
 
 export type CallOptions = {
   priority: Priority;
+  // A read has its answer or an error by then. A write is sent by then, and may take the timeout on top.
   deadlineAt?: number;
   // Runs after the limiter lets the call go and just before it is sent. Returning false cancels
   // the call; the write service uses it to renew its shipment lease (section 4.6).
@@ -90,12 +91,12 @@ function badFields(error: z.ZodError): string {
 export function createTmsClient(cfg: { baseUrl: string; timeoutMs: number; fetch?: typeof fetch }) {
   const doFetch = cfg.fetch ?? fetch;
 
-  async function send(tenant: TmsTenant, method: 'GET' | 'POST', path: string, body?: unknown, idemKey?: string): Promise<Sent> {
+  async function send(tenant: TmsTenant, method: 'GET' | 'POST', path: string, body?: unknown, idemKey?: string, timeoutMs = cfg.timeoutMs): Promise<Sent> {
     const headers: Record<string, string> = { authorization: `Bearer ${tenant.apiKey}` };
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (idemKey) headers['idempotency-key'] = idemKey;
     const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(new Error('timeout')), cfg.timeoutMs);
+    const timer = setTimeout(() => abort.abort(new Error('timeout')), timeoutMs);
     try {
       const res = await doFetch(cfg.baseUrl + path, {
         method,
@@ -135,7 +136,8 @@ export function createTmsClient(cfg: { baseUrl: string; timeoutMs: number; fetch
     for (let attempt = 1; ; attempt++) {
       await waitTurn(tenant, opts);
       if (opts.beforeSend && !(await opts.beforeSend())) throw new TmsError('lease_lost', 'lease lost before the call');
-      const r = await send(tenant, 'GET', path);
+      const left = (opts.deadlineAt ?? Infinity) - now().getTime();
+      const r = await send(tenant, 'GET', path, undefined, undefined, Math.min(cfg.timeoutMs, Math.max(1, left)));
       if (r.kind === 'response' && r.status === 429 && pauses < MAX_429_PAUSES) {
         pauses++;
         attempt--;

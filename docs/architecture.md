@@ -31,7 +31,7 @@ The app is one Node process and one Postgres database. It serves the customer ch
 - The row id is the `Idempotency-Key`. Every retry sends the same key and the same body, and the TMS answers a repeated key with the first result. We checked this in the sandbox, also after 57 minutes.
 - The database allows one row per "yes" and one unclear change per parcel. A lock per parcel keeps two app copies from sending at the same time.
 - Within a request there are up to 5 tries, then a read-back. After that come 5 more tries in the background, over about 14 minutes, and a last read-back. Then a person decides.
-- An opt-out is the exception: it is repeated once an hour until the TMS confirms it, because a second one does no harm.
+- An opt-out is the exception: it is repeated at every full hour until the TMS confirms it, because a second one does no harm.
 
 ## Safety
 
@@ -230,6 +230,15 @@ A part over 200 characters goes to a person with the whole text; nothing is cut.
 
 **26 December. Desk promises (section 8.6).** The check on texts typed by the desk also uses the reader's own list of money requests, and the same promises in other words: "money back", "10 percent off", "no delivery charge", a waived fee.
 It would rather stop a harmless text such as "we cannot give your money back"; the approved reply says that.
+
+**26 December. Long outages wait for the full hour (sections 5.3 and 5.4 said: `next_attempt_at = now()`, then retries as usual).** After a 401 or 403 every write of that key, and every hourly opt-out, is due at the next full hour in India, so they wake the database together; a refused connection waits 60 seconds.
+Such a repeated try adds no timeline row, and a rejected key is saved once, because the sync meets it every 10 minutes.
+
+**26 December. What the test hooks take (section 9.1 said: 4 KB).** A message body may be 16 KB, because 2,000 Hindi or Tamil letters are up to 12 KB of JSON; a NUL, half a character pair, or a key that no HTTP header can carry is a 400.
+Every TMS read, the pincode check included, now ends by the deadline of the request, and a hook keeps the last second of its 55 for saving.
+
+**26 December. Possible phone numbers and more introductions stay with our own reader (sections 7.1 and 7.5).** `src/read/phone-number.ts` finds 10 digits in all, or 6 number words in a row, and such a message stands as `[NUMBER MESSAGE]` in the history Sarvam gets.
+"Rakesh this side", "myself Rakesh", "Rakesh here" and "i am rakesh gupta" count as introductions; a list of ordinary words keeps "i am busy" and "nobody here" out, and a word missing there only means that Sarvam does not see that message.
 
 ## Known limits
 

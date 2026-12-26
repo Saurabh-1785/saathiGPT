@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { addDays, fixClock, istDate, istHour, istMinutes, now, runClockFrom, useRealClock, weekday } from '../../src/clock.ts';
+import { addDays, fixClock, istDate, istHour, istMinutes, nextFullHour, now, runClockFrom, useRealClock, weekday } from '../../src/clock.ts';
 
 afterEach(() => useRealClock());
 
@@ -37,6 +37,14 @@ describe('clock', () => {
   it('gives minutes since Indian midnight', () => {
     expect(istMinutes(new Date('2026-12-23T03:29:00Z'))).toBe(8 * 60 + 59);
     expect(istMinutes(new Date('2026-12-23T18:30:00Z'))).toBe(0);
+  });
+
+  it('gives the next full hour in India, always a later one', () => {
+    const next = (iso: string) => nextFullHour(new Date(iso)).getTime();
+    expect(next('2026-12-23T10:00:01+05:30')).toBe(Date.parse('2026-12-23T11:00:00+05:30'));
+    expect(next('2026-12-23T10:59:59.999+05:30')).toBe(Date.parse('2026-12-23T11:00:00+05:30'));
+    expect(next('2026-12-23T11:00:00+05:30')).toBe(Date.parse('2026-12-23T12:00:00+05:30'));
+    expect(next('2026-12-23T23:20:00+05:30')).toBe(Date.parse('2026-12-24T00:00:00+05:30'));
   });
 
   it('adds days across months and years', () => {

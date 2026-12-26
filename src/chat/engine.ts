@@ -8,6 +8,7 @@ import { noteSeq, noteWriter } from '../live.ts';
 import { historyLines, lastQuestion, proposalSummary, type PromptFacts } from '../llm/prompt.v1.ts';
 import { addressDoubts } from '../read/clauses.ts';
 import { maskText } from '../read/mask.ts';
+import { mayHoldPhone } from '../read/phone-number.ts';
 import { readMessage, type LlmReader, type ReadResult } from '../read/reader.ts';
 import { THANKS } from '../read/words.ts';
 import type { SlotCloses, Slot } from '../rules/dates.ts';
@@ -21,7 +22,7 @@ import { actionLine, bookingBody, fillWithDefaults, mergeRead, newDateOffer, nex
 import { heldChat, inProgress, optedOut, Refusal, superseded } from './refusal.ts';
 import { sendBot, type Outgoing } from './send.ts';
 import { assertMove, type State } from './states.ts';
-import { DONE_WORD, formatDay, type Lang, render, slotName, type TemplateKey } from './templates.ts';
+import { DONE_WORD, formatDay, type Lang, LANGS, render, slotName, type TemplateKey } from './templates.ts';
 
 export type EngineDeps = {
   db: Db;
@@ -61,6 +62,8 @@ const OUTCOME: Record<string, string> = { reattempt: 'reattempt', address: 'addr
 const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? name;
 const sentences = (text: string) => text.split(/(?<=[.।?])\s+/u);
 const withoutFirstSentence = (text: string) => sentences(text).slice(1).join(' ');
+// "Sure." and "Theek hai." in every language: the first sentence of the question for a day and slot.
+const SURE = LANGS.map((lang) => sentences(render('ask.day_slot', lang))[0]!);
 
 export function createEngine(deps: EngineDeps) {
   const { db, writes } = deps;
@@ -88,13 +91,13 @@ export function createEngine(deps: EngineDeps) {
     t.out.push({ key, text, hasAddress });
   }
 
-  function stepContext(c: q.ChatContext, lang: Lang): StepContext {
+  function stepContext(c: q.ChatContext, lang: Lang, deadlineAt: number): StepContext {
     return {
       lang, tone: c.tone, at: now(), closes: deps.closes, city: c.city, cod: c.cod_amount, allowed: c.allowed_actions,
       served: async (pincode) => {
         if (await q.isPincodeServed(db, pincode)) return true;
         try {
-          const answer = await deps.tms.checkPincode(await deps.tenantFor(c.tenant_id), pincode, { priority: 2 });
+          const answer = await deps.tms.checkPincode(await deps.tenantFor(c.tenant_id), pincode, { priority: 2, deadlineAt });
           if (answer.serviceable) await q.savePincodeServed(db, pincode);
           return answer.serviceable;
         } catch {
@@ -104,8 +107,10 @@ export function createEngine(deps: EngineDeps) {
     };
   }
 
+  // It always follows a sentence of ours or stands alone, so a "Sure." in front of it is left out.
   function openQuestion(t: Turn): string {
-    if (t.c.draft.question) return t.c.draft.question;
+    const { question } = t.c.draft;
+    if (question) return SURE.some((sure) => question.startsWith(`${sure} `)) ? withoutFirstSentence(question) : question;
     if (t.c.reason_code === 'ADDRESS_ISSUE' && !t.c.draft.line1) return render('ask.address', t.lang);
     return withoutFirstSentence(render('ask.day_slot', t.lang));
   }
@@ -562,13 +567,15 @@ export function createEngine(deps: EngineDeps) {
   // What the LLM prompt may know about the chat (section 7.2): no name, city, AWB or pincode.
   async function llmFacts(c: q.ChatContext): Promise<PromptFacts> {
     const proposal = c.state === 'confirming' ? await q.openProposal(db, c.id) : undefined;
+    // The text as written stays here; only the answer goes on.
+    const earlier = (await q.recentMessages(db, c.id, 4)).map(({ body, ...m }) => ({ ...m, has_phone: mayHoldPhone(body) }));
     return {
       reasonCode: c.reason_code,
       itemName: c.item_name,
       brand: c.brand_name,
       lastQuestion: lastQuestion(c),
       proposalSummary: proposalSummary(proposal?.actions, istDate(now())),
-      history: historyLines(await q.recentMessages(db, c.id, 4)),
+      history: historyLines(earlier),
     };
   }
 
@@ -615,7 +622,7 @@ export function createEngine(deps: EngineDeps) {
         llmLanguage: read.result.source === 'llm' ? read.result.language : undefined,
         addressOnly,
       });
-      const t: Turn = { c: { ...c, draft: { ...c.draft }, reply_language: lang }, lang, out: [], opts, messageId: msg.id, step: stepContext(c, lang) };
+      const t: Turn = { c: { ...c, draft: { ...c.draft }, reply_language: lang }, lang, out: [], opts, messageId: msg.id, step: stepContext(c, lang, opts.deadlineAt) };
 
       if (read.stop === 'opt_out') return { messages: await optOut(t, read.route === 'llm' ? 'llm opt_out' : 'stop rules') };
       // Human mode: only a clear STOP acts (section 3.2, step 4).
@@ -660,7 +667,8 @@ export function createEngine(deps: EngineDeps) {
 
   function turnFor(c: q.ChatContext): Turn {
     const lang = c.reply_language as Lang;
-    return { c: { ...c, draft: { ...c.draft } }, lang, out: [], opts: { deadlineAt: now().getTime() }, messageId: '', step: stepContext(c, lang) };
+    const deadlineAt = now().getTime();
+    return { c: { ...c, draft: { ...c.draft } }, lang, out: [], opts: { deadlineAt }, messageId: '', step: stepContext(c, lang, deadlineAt) };
   }
 
   // A timer is due (section 3.4, section 5.2 rows 4, 5, 12, 13 and 26). The row is locked and every
@@ -809,10 +817,10 @@ export function createEngine(deps: EngineDeps) {
   }
 
   // The address form asks this when its pincode field loses focus. Throws a Refusal when it is wrong.
-  async function pincodeCheck(conversationId: string, pincode: string): Promise<void> {
+  async function pincodeCheck(conversationId: string, pincode: string, opts: { deadlineAt: number }): Promise<void> {
     const c = await q.chatContext(db, conversationId);
     if (!c) throw new Refusal('not_found', 'Not found.');
-    await assertPincode(pincode, c.city, stepContext(c, 'en').served);
+    await assertPincode(pincode, c.city, stepContext(c, 'en', opts.deadlineAt).served);
   }
 
   // Book, change the address, switch to prepaid or mark RTO. The checks and the row come first; the
@@ -820,7 +828,7 @@ export function createEngine(deps: EngineDeps) {
   async function opsAction(conversationId: string, user: OpsUser, body: OpsAction, opts: { deadlineAt: number }): Promise<{ write_ids: string[]; status: string }> {
     await db.begin((tx) => heldChat(tx, conversationId, user));
     const c = (await q.chatContext(db, conversationId))!;
-    const action = await checkedAction(body, c, stepContext(c, 'en'));
+    const action = await checkedAction(body, c, stepContext(c, 'en', opts.deadlineAt));
     const accepted = await writes.acceptFromPerson({ conversationId, user, action, text: actionText(action), replace: body.replace === true });
     if (accepted.writes.length === 0) return { write_ids: accepted.repeat, status: 'confirmed' };
     const ids = accepted.writes.map((w) => w.id);

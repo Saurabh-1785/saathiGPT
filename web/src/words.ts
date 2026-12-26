@@ -19,6 +19,10 @@ export const STATE: Record<string, { label: string; tone: Tone }> = {
   opted_out: { label: 'Opted out', tone: 'grey' },
 };
 
+// A chat that waits for a person has left the bot, but nobody has taken it over.
+export const handledBy = (c: { state: string; mode: 'agent' | 'human'; holder: string | null }) =>
+  c.mode === 'human' ? c.holder : c.state === 'needs_human' ? 'Nobody yet' : 'Bot';
+
 export const WRITE_STATUS: Record<string, { label: string; tone: Tone }> = {
   queued: { label: 'Waiting to be sent', tone: 'amber' },
   sending: { label: 'Sending', tone: 'amber' },

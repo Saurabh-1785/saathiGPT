@@ -145,6 +145,19 @@ describe('POST /api/eval/conversations', () => {
     expect(fake.requests).toHaveLength(0);
   });
 
+  it('400 invalid_request for text that cannot be stored or sent: a NUL, a broken character, a line break in the key', async () => {
+    await makeApp();
+    const { awb } = fake.addNdr(JUDGE_KEY);
+    const good = { awb, tms_api_key: JUDGE_KEY };
+    for (const bad of [{ awb: `${awb}\0` }, { awb: `\0${awb}` }, { awb: `${awb}\ud800` }, { awb: '\udc00\ud800' }, { tms_api_key: `judge\nkey` }, { tms_api_key: `judge\r\nx-other: 1` },
+      { tms_api_key: 'judge\0key' }, { tms_api_key: 'judge\ud800key' }, { tms_api_key: 'कुंजी' }]) {
+      expectError(await start({ ...good, ...bad }), 400, 'invalid_request');
+    }
+    expect(fake.requests).toHaveLength(0);
+    // The end of a pasted line is not a mistake.
+    expect((await start({ awb: ` ${awb}\n`, tms_api_key: `${JUDGE_KEY}\n` })).statusCode).toBe(200);
+  });
+
   it('401 tms_key_rejected when the TMS refuses the key, and no tenant is saved', async () => {
     await makeApp();
     const ndr = fake.addNdr(JUDGE_KEY);
@@ -277,6 +290,30 @@ describe('POST /api/eval/conversations/{id}/messages', () => {
     expect((await send(id, { text: 'a'.repeat(2000) })).statusCode).toBe(200);
   });
 
+  it('400 invalid_request for a NUL or a broken character in the text, and nothing is saved', async () => {
+    await makeApp();
+    const { id } = await opened({ reason: 'ADDRESS_ISSUE', city: 'Pune' });
+    for (const text of ['kal\0 shaam', '\0', 'Flat 302, Rose \ud83d Villa, near SBI ATM, 411001', 'kal shaam \udc00']) expectError(await send(id, { text }), 400, 'invalid_request');
+    expect(await db`select 1 from messages where sender = 'customer'`).toHaveLength(0);
+    expect((await send(id, { text: 'kal shaam 😀' })).statusCode).toBe(200);
+  });
+
+  it.each([
+    ['Hindi', 'मैं कल शाम को घर पर रहूँगा, पार्सल भेज दीजिए। '], ['Tamil', 'நாளை மாலை வீட்டில் இருப்பேன், பார்சலை அனுப்புங்கள். '],
+  ])('a %s message of 2,000 characters is accepted, also when every letter is sent as \\uXXXX; 2,001 are not', async (_language, sentence) => {
+    await makeApp();
+    const { id } = await opened();
+    const text = `${sentence.repeat(60).slice(0, 1999)}।`;
+    expect(text).toHaveLength(2000);
+    expect((await send(id, { text })).statusCode).toBe(200);
+    const escaped = `{"text":"${[...text].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`).join('')}"}`;
+    expect(escaped.length).toBeGreaterThan(12_000);
+    const res = await app.inject({ method: 'POST', url: `/api/eval/conversations/${id}/messages`, headers: { 'content-type': 'application/json' }, payload: escaped });
+    expect(res.statusCode).toBe(200);
+    expect((await db<{ body: string }>`select body from messages where sender = 'customer' order by seq`).map((m) => m.body)).toEqual([text, text]);
+    expectError(await send(id, { text: `${text}।` }), 400, 'invalid_request');
+  });
+
   it('404 not_found for an unknown id, a malformed id, and a chat that is not from the test hook', async () => {
     await makeApp();
     expectError(await send('5b0c9a52-7f0f-4c0e-9a51-0f6f5d1c2e11', { text: 'hi' }), 404, 'not_found');
@@ -311,10 +348,11 @@ describe('POST /api/eval/conversations/{id}/messages', () => {
     expect(fake.requests.filter((r) => r.method === 'POST')).toEqual([]);
   });
 
-  it('413 body_too_large over 4 KB, and nothing is saved', async () => {
+  it('413 body_too_large over 16 KB, and nothing is saved', async () => {
     await makeApp();
     const { id } = await opened();
-    expectError(await send(id, { text: 'a'.repeat(5000) }), 413, 'body_too_large');
+    expectError(await send(id, { text: 'a'.repeat(5000) }), 400, 'invalid_request');
+    expectError(await send(id, { text: 'a'.repeat(17_000) }), 413, 'body_too_large');
     expect(await db`select 1 from messages where sender = 'customer'`).toHaveLength(0);
   });
 

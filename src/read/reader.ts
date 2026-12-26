@@ -2,7 +2,8 @@
 //   1. STOP rules: opt out or ask. No LLM.
 //      Then "are you a bot?" is found in code and cut out (section 11.6). The rows below read the rest.
 //   2. The address detector finds something: the local reader handles the whole message. No LLM.
-//   3. The chat waits for an address part, or the message says who somebody is: local reader. No LLM.
+//   3. The chat waits for an address part, the message says who somebody is, or it may hold a phone number
+//      (10 digits in all, or 6 number words in a row): local reader. No LLM.
 //   4. Plain yes, no, HELP or a bare slot word: handled in code. No LLM.
 //   5. The local reader understands the message: its result. No LLM.
 //   6. Anything else: mask, ask the LLM, and merge its answer into the local result.
@@ -14,6 +15,7 @@ import { mayHoldAddress, type ParsedAddress } from './address.ts';
 import { withoutBotQuestion } from './bot-question.ts';
 import { onlyKnownWords, readLocal } from './local.ts';
 import { isIntroduction, maskText, type MaskedText } from './mask.ts';
+import { mayHoldPhone } from './phone-number.ts';
 import { checkStop, type StopResult } from './stop.ts';
 import * as W from './words.ts';
 
@@ -207,7 +209,7 @@ async function readRest(normal: string, masked: MaskedText, ctx: ReadContext, ll
   }
 
   const mine = localResult();
-  if (!llm || isIntroduction(masked) || localEnough(mine, normal)) return local(false, false, null, mine);
+  if (!llm || isIntroduction(masked) || mayHoldPhone(normal) || localEnough(mine, normal)) return local(false, false, null, mine);
 
   const { result, call } = await llm(masked, ctx);
   if (result?.addressPresent) return local(true, true, call);

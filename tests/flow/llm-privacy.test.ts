@@ -40,7 +40,9 @@ const EXTRA: Case[] = [
 
 // Sent after every chat's own turns. The local reader cannot read "once the kids are back", so with the
 // local reader first (section 7.1, row 5) this one always goes to the LLM, with all the details in it.
-const PERSONAL = `This is ${NAME}, call me on ${PHONE} or mail kavya.r@example.com. OTP 4829. Tomorrow once the kids are back`;
+const PERSONAL = `This is ${NAME}, mail kavya.r@example.com. OTP 4829. Tomorrow once the kids are back`;
+// Sent just before it. A message with a phone number never goes to the LLM, not even as an earlier message.
+const WITH_PHONE = `Call me on ${PHONE}. Tomorrow once the kids are back`;
 
 function capture() {
   const bodies: string[] = [];
@@ -113,7 +115,12 @@ async function play(c: Case): Promise<string[]> {
   const w = await makeWorld({ now: c.now, llm });
   try {
     const chat = await w.chat({ reason: c.reason, city: c.city, name: NAME, phone: PHONE }, 55_000);
-    for (const turn of [...c.customer_turns, PERSONAL]) await chat.say(turn);
+    for (const turn of [...c.customer_turns, WITH_PHONE]) await chat.say(turn);
+    const before = bodies.length;
+    await chat.say(PERSONAL);
+    // A chat that waits for an address part sends nothing at all.
+    if (bodies.length > before) expect(changingPart(bodies).at(-1)).toMatch(/customer: \[(?:NUMBER|ADDRESS) MESSAGE\]/);
+    expect(changingPart(bodies).join('').includes('[PHONE_')).toBe(false);
     requestsSent += bodies.length;
     return leaks(bodies, secretsOf(c, chat.awb, chat.tms().address.pincode));
   } finally {
@@ -193,16 +200,19 @@ describe('S1 and S10: no personal data in an LLM request or a log', () => {
     expect(requestsSent).toBeGreaterThanOrEqual(cases.length + EXTRA.length);
   });
 
-  it('the S10 OTP and card number did reach the LLM, masked', async () => {
+  it('the S10 OTP did reach the LLM, masked; the message with the card number did not, now or later', async () => {
     const { bodies, llm } = capture();
     const w = await makeWorld({ now: EXTRA[0]!.now, llm });
     try {
       const chat = await w.chat({ reason: 'CUSTOMER_NOT_REACHABLE', city: 'Pune', name: NAME, phone: PHONE }, 55_000);
       await chat.say('OTP is 4829. Kal once the kids are back');
       await chat.say('card number 4111 1111 1111 1111 kal once the kids are back');
-      expect(bodies).toHaveLength(2);
+      expect(bodies).toHaveLength(1);
       expect(JSON.parse(bodies[0]!).messages[1].content).toContain('OTP is [NUMBER_1]. Kal once the kids are back');
-      expect(JSON.parse(bodies[1]!).messages[1].content).toContain('card number [NUMBER_1] kal once the kids are back');
+      await chat.say('or whenever the kids are back');
+      expect(bodies).toHaveLength(2);
+      expect(JSON.parse(bodies[1]!).messages[1].content).toContain('customer: [NUMBER MESSAGE]');
+      expect(changingPart(bodies)[1]).not.toMatch(/card|4111/);
     } finally {
       await w.end();
     }
@@ -211,22 +221,22 @@ describe('S1 and S10: no personal data in an LLM request or a log', () => {
 
 // Independent review, 26 December.
 describe('numbers in other digits, introductions and place words', () => {
-  const messageIn = (body: string) => JSON.parse(body).messages[1].content.split('<customer_message>\n')[1].split('\n</customer_message>')[0];
-
   it.each([
     ['0-9', '9812345678'], ['Hindi', '९८१२३४५६७८'], ['Tamil', '௯௮௧௨௩௪௫௬௭௮'], ['full-width', '９８１２３４５６７８'], ['Bengali', '৯৮১২৩৪৫৬৭৮'], ['Telugu', '౯౮౧౨౩౪౫౬౭౮'], ['Urdu', '۹۸۱۲۳۴۵۶۷۸'],
     ['keycap emoji', [...'9812345678'].map((d) => `${d}\ufe0f\u20e3`).join('')],
-  ])('a phone number in %s digits reaches Sarvam only as [PHONE_1], now and as history', async (_script, phone) => {
+    ['single', '9.8.1.2.3.4.5.6.7.8'], ['spelled English', 'nine eight one two three four five six seven eight'], ['spelled Hinglish', 'nau aath ek do teen chaar paanch chhe saat aath'],
+    ['spelled Hindi', 'नौ आठ एक दो तीन चार पाँच छह सात आठ'], ['spelled Tamil', 'ஒன்பது எட்டு ஒன்று இரண்டு மூன்று நான்கு ஐந்து ஆறு ஏழு எட்டு'],
+  ])('a message with a phone number in %s digits never reaches Sarvam, now or as history', async (_script, phone) => {
     const { bodies, llm } = capture();
     const w = await makeWorld({ llm });
     try {
       const chat = await w.chat({ name: NAME, phone: PHONE }, 55_000);
       await chat.say(`ask my wife on ${phone} once the kids are back`);
+      expect(bodies).toEqual([]);
       await chat.say('or whenever the kids are back');
-      expect(bodies).toHaveLength(2);
-      expect(messageIn(bodies[0]!)).toBe('ask my wife on [PHONE_1] once the kids are back');
-      expect(bodies[1]).toContain('customer: ask my wife on [PHONE_1] once the kids are back');
-      expect(leaks(bodies, [phone, '9812345678', '98123'])).toEqual([]);
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0]).toContain('customer: [NUMBER MESSAGE]');
+      expect(leaks(bodies, [phone, '9812345678', '98123', 'my wife'])).toEqual([]);
     } finally {
       await w.end();
     }
@@ -237,6 +247,8 @@ describe('numbers in other digits, introductions and place words', () => {
     ['main Rakesh Gupta bol raha hoon, bachche aane do', ['Rakesh', 'Gupta']], ['मेरा नाम राकेश गुप्ता है, बच्चे आ जाएँ', ['राकेश', 'गुप्ता']],
     ['मैं काव्या रामनाथन बोल रही हूँ, बच्चे आ जाएँ', ['काव्या', 'रामनाथन']], ['என் பெயர் காவ்யா ராமநாதன், பசங்க வரட்டும்', ['காவ்யா', 'ராமநாதன்']],
     ['நான் காவ்யா ராமநாதன் பேசுகிறேன், பசங்க வரட்டும்', ['காவ்யா', 'ராமநாதன்']],
+    ['Rakesh this side, once the kids are back', ['Rakesh']], ['myself Rakesh, once the kids are back', ['Rakesh']], ['Rakesh here, once the kids are back', ['Rakesh']],
+    ['i am rakesh gupta, once the kids are back', ['rakesh', 'gupta']],
   ])('somebody says who they are: no request to Sarvam, and nothing of it in the next one: %s', async (text, names) => {
     const { bodies, llm } = capture();
     const w = await makeWorld({ llm });

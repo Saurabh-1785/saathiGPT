@@ -67,6 +67,7 @@ describe('earlier messages', () => {
       { sender: 'human', template_key: null, body_masked: 'Hello, this is Asha from Dellivery', has_address: false },
       { sender: 'customer', template_key: null, body_masked: 'kal <b>shaam</b>', has_address: false },
       { sender: 'customer', template_key: null, body_masked: 'मैं [NAME_2] बोल रही हूँ, कल', has_address: false },
+      { sender: 'customer', template_key: null, body_masked: 'nine eight one two three four five six', has_address: false, has_phone: true },
     ]);
     expect(lines).toEqual([
       { from: 'us', text: '[open.not_reachable]' },
@@ -75,6 +76,7 @@ describe('earlier messages', () => {
       { from: 'us', text: '[message from our team]' },
       { from: 'customer', text: 'kal bshaam/b' },
       { from: 'customer', text: '[INTRODUCTION]' },
+      { from: 'customer', text: '[NUMBER MESSAGE]' },
     ]);
   });
 });

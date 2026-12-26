@@ -775,8 +775,8 @@ export async function saveOptOut(
 
 // The last few messages before the one being read, oldest first, for the LLM prompt.
 export async function recentMessages(db: Db, conversationId: string, limit: number) {
-  const rows = await db<{ sender: string; template_key: string | null; body_masked: string; has_address: boolean }>`
-    select sender, template_key, body_masked, has_address from messages
+  const rows = await db<{ sender: string; template_key: string | null; body: string; body_masked: string; has_address: boolean }>`
+    select sender, template_key, body, body_masked, has_address from messages
     where conversation_id = ${conversationId} order by seq desc limit ${limit}`;
   return [...rows].reverse();
 }
