@@ -1,6 +1,6 @@
 # Eval report
 
-Model: sarvam-105b-conversations, and LLM_MODEL=off for comparison. Prompt version: v1. Run on 2026-12-26 (IST), commit a5ec31f.
+Model: sarvam-105b-conversations, and LLM_MODEL=off for comparison. Prompt version: v1. Run on 2026-12-26 (IST), commit 7269f8a.
 Each case is played through the real engine and write service, with PGlite and a fake TMS, then the fake TMS state is checked.
 
 ## Sarvam against the local reader
@@ -35,7 +35,7 @@ The holdout and unseen set 2 were both used to change the reader on 23 December,
 | FUTURE_DELIVERY_REQUESTED | 7 | 7 | 100.0% |
 
 Reader used per message: code 41.3%, stop 4.0%, local 54.8%, llm 0.0%.
-Time per message: median 10 ms, 95th percentile 29 ms (laptop, fake TMS).
+Time per message: median 15 ms, 95th percentile 41 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -122,7 +122,7 @@ Written after the reader was finished. Used to tune the word lists on 23 Decembe
 | FUTURE_DELIVERY_REQUESTED | 6 | 6 | 100.0% |
 
 Reader used per message: code 50.0%, stop 3.4%, local 46.6%, llm 0.0%.
-Time per message: median 16 ms, 95th percentile 45 ms (laptop, fake TMS).
+Time per message: median 16 ms, 95th percentile 38 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -169,7 +169,7 @@ Time per message: median 16 ms, 95th percentile 45 ms (laptop, fake TMS).
 
 ## Unseen set 2, the 48 chats, LLM_MODEL=off
 
-Given to us after all tuning and never used to change a rule, word or prompt. First score, on 23 December 2026, before any change: 34 of 48 (70.8%) with LLM_MODEL=off, 0 harmful errors. Failing: YE1, YE3, YE4, YE6, YE8, YE9, YE10, YH4, YH7, YH9, YD5, YT1, YT2, YT5. Note added later: since a wrong address text written counts as a harmful error (section 15.6), this first score has 1 harmful error (YE4). After tuning, not a fair test: on 23 December the rules, words and address parser were changed for these misses. Score after tuning: 48 of 48 (100.0%) with LLM_MODEL=off, 0 harmful errors.
+Given to us after the tuning on the other sets and not used before its first score. After that score, rules and words were changed for it. First score, on 23 December 2026, before any change: 34 of 48 (70.8%) with LLM_MODEL=off, 0 harmful errors. Failing: YE1, YE3, YE4, YE6, YE8, YE9, YE10, YH4, YH7, YH9, YD5, YT1, YT2, YT5. Note added later: since a wrong address text written counts as a harmful error (section 15.6), this first score has 1 harmful error (YE4). After tuning, not a fair test: on 23 December the rules, words and address parser were changed for these misses. Score after tuning: 48 of 48 (100.0%) with LLM_MODEL=off, 0 harmful errors.
 
 **Outcome accuracy: 48 of 48 (100.0%).** Harmful errors: 0 (none).
 
@@ -189,7 +189,7 @@ Given to us after all tuning and never used to change a rule, word or prompt. Fi
 | FUTURE_DELIVERY_REQUESTED | 5 | 5 | 100.0% |
 
 Reader used per message: code 43.4%, stop 5.1%, local 51.5%, llm 0.0%.
-Time per message: median 13 ms, 95th percentile 40 ms (laptop, fake TMS).
+Time per message: median 15 ms, 95th percentile 31 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -264,7 +264,7 @@ The pack holds only 130 different scripts, so this number says little about new 
 | FUTURE_DELIVERY_REQUESTED | 47 | 47 | 100.0% |
 
 Reader used per message: code 41.9%, stop 3.0%, local 55.1%, llm 0.0%.
-Time per message: median 12 ms, 95th percentile 26 ms (laptop, fake TMS).
+Time per message: median 15 ms, 95th percentile 32 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -589,7 +589,7 @@ Time per message: median 12 ms, 95th percentile 26 ms (laptop, fake TMS).
 | FUTURE_DELIVERY_REQUESTED | 7 | 7 | 100.0% |
 
 Reader used per message: code 41.3%, stop 4.0%, local 49.2%, llm 5.6%.
-Time per message: median 10 ms, 95th percentile 31 ms (laptop, fake TMS).
+Time per message: median 14 ms, 95th percentile 40 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -676,7 +676,7 @@ First score with sarvam-105b-conversations and prompt v1, before any word list o
 | FUTURE_DELIVERY_REQUESTED | 6 | 6 | 100.0% |
 
 Reader used per message: code 50.0%, stop 3.4%, local 43.2%, llm 3.4%.
-Time per message: median 12 ms, 95th percentile 26 ms (laptop, fake TMS).
+Time per message: median 13 ms, 95th percentile 41 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -723,7 +723,7 @@ Time per message: median 12 ms, 95th percentile 26 ms (laptop, fake TMS).
 
 ## Unseen set 2, the 48 chats, sarvam-105b-conversations
 
-Given to us after all tuning and never used to change a rule, word or prompt. First score, on 23 December 2026, before any change: 40 of 48 (83.3%) with sarvam-105b-conversations, prompt v1, local reader first, 0 harmful errors; 14 of 99 customer messages went to Sarvam, 14 calls, ₹0.0588. Failing: YE1, YE3, YE4, YE8, YE9, YE10, YH4, YD5. Note added later: since a wrong address text written counts as a harmful error (section 15.6), this first score has 1 harmful error (YE4). After tuning, not a fair test: on 23 December the rules, words and address parser were changed for these misses. Score after tuning: 48 of 48 (100.0%) with sarvam-105b-conversations, 0 harmful errors.
+Given to us after the tuning on the other sets and not used before its first score. After that score, rules and words were changed for it. First score, on 23 December 2026, before any change: 40 of 48 (83.3%) with sarvam-105b-conversations, prompt v1, local reader first, 0 harmful errors; 14 of 99 customer messages went to Sarvam, 14 calls, ₹0.0588. Failing: YE1, YE3, YE4, YE8, YE9, YE10, YH4, YD5. Note added later: since a wrong address text written counts as a harmful error (section 15.6), this first score has 1 harmful error (YE4). After tuning, not a fair test: on 23 December the rules, words and address parser were changed for these misses. Score after tuning: 48 of 48 (100.0%) with sarvam-105b-conversations, 0 harmful errors.
 
 **Outcome accuracy: 48 of 48 (100.0%).** Harmful errors: 0 (none).
 
@@ -743,7 +743,7 @@ Given to us after all tuning and never used to change a rule, word or prompt. Fi
 | FUTURE_DELIVERY_REQUESTED | 5 | 5 | 100.0% |
 
 Reader used per message: code 43.4%, stop 5.1%, local 46.5%, llm 5.1%.
-Time per message: median 11 ms, 95th percentile 24 ms (laptop, fake TMS).
+Time per message: median 13 ms, 95th percentile 34 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
@@ -818,7 +818,7 @@ The pack holds only 130 different scripts, so this number says little about new 
 | FUTURE_DELIVERY_REQUESTED | 47 | 47 | 100.0% |
 
 Reader used per message: code 41.9%, stop 3.0%, local 45.3%, llm 9.8%.
-Time per message: median 12 ms, 95th percentile 28 ms (laptop, fake TMS).
+Time per message: median 10 ms, 95th percentile 25 ms (laptop, fake TMS).
 
 | Case | Result | Problem |
 | --- | --- | --- |
