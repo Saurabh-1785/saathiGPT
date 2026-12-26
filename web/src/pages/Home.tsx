@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { call } from '../api.ts';
 
 type Home = { demo_page: boolean; demo_sign_in: { email: string; password: string } | null };
-const GITHUB = 'https://github.com/Saurabh-1785/saathiGPT';
+const GITHUB = 'https://github.com/Saurabh-1785/PahunchaDo';
 
 function Copyable({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false);

@@ -1,6 +1,6 @@
 # Dellivery NDR Rescue
 
-[![ci](https://github.com/Saurabh-1785/saathiGPT/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Saurabh-1785/saathiGPT/actions/workflows/ci.yml)
+[![ci](https://github.com/Saurabh-1785/PahunchaDo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Saurabh-1785/PahunchaDo/actions/workflows/ci.yml)
 
 A chat agent for failed cash-on-delivery parcels. When a delivery fails (an NDR), it writes to the customer in English, Hinglish, Hindi or Tamil and agrees on a fix: a new day and slot, a corrected address, online payment, or a return. After the customer says "yes", it writes the result to the transport system (TMS) once. The delivery desk can read every chat and take over.
 
@@ -90,7 +90,7 @@ You need Node 24 (24.24 or newer) and a Postgres server.
 **Without any keys.** This starts the whole app with a fake TMS and made-up chats. It empties the database named `console` each time.
 
 ```bash
-git clone https://github.com/Saurabh-1785/saathiGPT.git && cd saathiGPT
+git clone https://github.com/Saurabh-1785/PahunchaDo.git && cd PahunchaDo
 npm ci
 npm run build
 createdb console
