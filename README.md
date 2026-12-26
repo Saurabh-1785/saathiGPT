@@ -141,7 +141,7 @@ One request can take up to 55 seconds when the TMS is slow or failing.
 
 ## Results
 
-**The fairest score is the first one on "unseen set 2"**: 48 chats that we received after our earlier tuning, scored before we changed anything for them.
+**The fairest score is the first one on "unseen set 2"**: 48 chats written separately by an AI assistant and not used in our earlier tuning, scored before we changed anything for them.
 
 | First score on unseen set 2 | Right result in the TMS |
 | --- | --- |
@@ -161,7 +161,7 @@ We then changed the rules and words for these misses. The scores are now 100% on
 
 These runs use a fake TMS. The full history is in [docs/eval-report.md](docs/eval-report.md).
 
-**Live app, simulated customers:** [NUMBERS]
+Live numbers are on the Metrics page of the console. All customers there are simulated.
 
 ## Known limits
 
