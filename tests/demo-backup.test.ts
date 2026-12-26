@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { now, runClockFrom } from '../src/clock.ts';
 import { log } from '../src/log.ts';
+import { SOURCE } from '../web/src/words.ts';
 import { makeOpsApp } from './ops-app.ts';
 
 const KEY = 'tms_own_key';
@@ -75,7 +76,7 @@ describe('/demo while the TMS cannot create an NDR', () => {
     expect(w.fake.writesTo('reattempt')).toHaveLength(2);
   });
 
-  it('keeps the parcel\'s own name and city, uses the visitor\'s language, changes nothing in the TMS, and is labelled "Demo page"', async () => {
+  it('keeps the parcel\'s own name and city, uses the visitor\'s language, changes nothing in the TMS, and is labelled "Demo (simulated)"', async () => {
     const p = await saved();
     const before = structuredClone(w.fake.shipment(KEY, p.awb));
     const res = await demo({ language: 'ta' });
@@ -83,6 +84,7 @@ describe('/demo while the TMS cannot create an NDR', () => {
     expect(w.fake.shipment(KEY, p.awb)).toEqual(before);
     expect(w.fake.requests.filter((r) => r.method === 'POST' && r.path !== '/v1/sandbox/ndr')).toEqual([]);
     expect(await chats()).toMatchObject([{ awb: p.awb, source: 'demo', state: 'opening_sent', reply_language: 'ta' }]);
+    expect(SOURCE.demo).toBe('Demo (simulated)');
     expect((await w.db`select customer_name, city, preferred_language from shipments`)[0]).toEqual({ customer_name: 'Asha Rao', city: 'Pune', preferred_language: 'hi' });
     const page = await w.app.inject({ method: 'GET', url: `/api/chat/${tokenOf(res)}` });
     expect(page.json().messages[0].text).toMatch(/[\u0B80-\u0BFF]/);

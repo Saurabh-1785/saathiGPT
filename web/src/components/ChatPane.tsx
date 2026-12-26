@@ -1,6 +1,6 @@
 // The left column (section 10.4): every message, and the reply box while this user has the chat.
 import { type FormEvent, type KeyboardEvent, useRef, useState } from 'react';
-import { HttpError } from '../api.ts';
+import { fieldError, HttpError } from '../api.ts';
 import { type Detail, opsApi, type OpsMessage } from '../ops-api.ts';
 import { needsActionHint } from '../takeover-text.ts';
 import { useChange, useChanging } from '../use-change.ts';
@@ -51,7 +51,7 @@ function ReplyBox({ chat }: { chat: Detail }) {
       {hint && <p className="font-semibold">{hint}</p>}
       {send.isError && (
         <Problem>
-          {problemText(send.error)}
+          {fieldError(send.error, 'text') ?? problemText(send.error)}
           {money && send.error instanceof HttpError && send.error.code === 'blocked_text' && (
             <button type="button" onClick={() => insert(money.text)} className="ml-2 min-h-8 font-semibold text-accent underline">Insert the approved reply</button>
           )}

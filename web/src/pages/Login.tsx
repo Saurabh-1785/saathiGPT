@@ -1,7 +1,7 @@
 // Console sign-in (section 10.2). After it, the page that was asked for opens.
 import { useMutation } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
-import { Button, FIELD, Problem, problemText } from '../components/ui.tsx';
+import { Button, FIELD, FieldProblem, FormProblem } from '../components/ui.tsx';
 import { type Me, opsApi } from '../ops-api.ts';
 
 export function LoginPage({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
@@ -22,14 +22,16 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
         <label className="mt-5 block font-semibold">
           Email
           <input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} className={`${FIELD} mt-1 font-normal`} />
+          <FieldProblem error={signIn.error} field="email" />
         </label>
         <label className="mt-4 block font-semibold">
           Password
           <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} className={`${FIELD} mt-1 font-normal`} />
+          <FieldProblem error={signIn.error} field="password" />
         </label>
         {signIn.isError && (
           <div className="mt-4">
-            <Problem>{problemText(signIn.error)}</Problem>
+            <FormProblem error={signIn.error} fields={['email', 'password']} />
           </div>
         )}
         <Button type="submit" kind="main" disabled={signIn.isPending} className="mt-5 w-full">

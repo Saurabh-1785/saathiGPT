@@ -235,6 +235,24 @@ describe('POST /api/demo/conversations', () => {
     expect(sandboxCalls()).toHaveLength(0);
   });
 
+  it.each([['en', 'Hi Test, '], ['hi', 'नमस्ते Test, '], ['ta', 'வணக்கம் Test, ']])('the name "Test Customer 1" works, and the %s opening is right', async (language, start) => {
+    const res = await demo({ reason_code: 'ADDRESS_ISSUE', language, customer_name: 'Test Customer 1' });
+    expect(res.statusCode).toBe(201);
+    expect(await db`select customer_name from shipments`).toEqual([{ customer_name: 'Test Customer 1' }]);
+    const page = await app.inject({ method: 'GET', url: `/api/chat/${res.json().chat_url.slice(3)}` });
+    expect(page.json().messages[0].text.startsWith(start)).toBe(true);
+  });
+
+  it('a wrong name is 400 with the reason at its field, and a number like a phone is never sent to the TMS', async () => {
+    const warn = [vi.spyOn(log, 'info'), vi.spyOn(log, 'warn'), vi.spyOn(log, 'error')];
+    const res = await demo({ reason_code: 'ADDRESS_ISSUE', language: 'en', customer_name: 'Asha 98765 43210' });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toMatchObject({ code: 'invalid_request', fields: { customer_name: expect.stringMatching(/at most 5 digits/) } });
+    expect(Object.keys(res.json().error.fields)).toEqual(['customer_name']);
+    expect(fake.requests).toHaveLength(0);
+    expect(JSON.stringify([res.json(), warn.map((w) => w.mock.calls)])).not.toMatch(/98765|Asha/);
+  });
+
   it('more than 20 an hour from one address is 429', async () => {
     for (let i = 0; i < 20; i++) expect((await demo({ reason_code: 'COD_NOT_READY', customer_name: 'T' })).statusCode).toBe(201);
     const over = await demo({ reason_code: 'COD_NOT_READY', customer_name: 'T' });

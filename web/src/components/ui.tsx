@@ -1,6 +1,6 @@
 // The console's small parts: buttons, status labels, times, and the empty, loading and error states.
 import { type ButtonHTMLAttributes, type ReactNode, useEffect, useState } from 'react';
-import { HttpError } from '../api.ts';
+import { fieldError, HttpError } from '../api.ts';
 import { ago, fullTime, type Tone } from '../words.ts';
 
 const BUTTON = {
@@ -49,7 +49,21 @@ export function Ago({ at, bare = false }: { at: string; bare?: boolean }) {
   );
 }
 
-export const problemText = (e: unknown): string => (e instanceof HttpError && e.status !== 0 ? e.message : 'No answer from the server. Check your connection.');
+export function problemText(e: unknown): string {
+  if (!(e instanceof HttpError) || e.status === 0) return 'No answer from the server. Check your connection.';
+  return e.status === 413 ? 'This text is too long. Make it shorter.' : e.message;
+}
+
+// What the server said about one field, right below that field.
+export function FieldProblem({ error, field }: { error: unknown; field: string }) {
+  const text = fieldError(error, field);
+  return text ? <span role="alert" className="mt-1 block border-l-4 border-ink pl-2 font-medium">{text}</span> : null;
+}
+
+// The rest: anything that is not already said at one of these fields.
+export function FormProblem({ error, fields = [] }: { error: unknown; fields?: string[] }) {
+  return error && !fields.some((f) => fieldError(error, f)) ? <Problem>{problemText(error)}</Problem> : null;
+}
 
 // A problem with what was just tried. In ink, not red: red is only for "needs a person".
 export function Problem({ children }: { children: ReactNode }) {
@@ -69,9 +83,13 @@ export function Loading({ what }: { what: string }) {
 }
 
 export function Failed({ what, error, onRetry }: { what: string; error: unknown; onRetry: () => void }) {
+  // A wrong value in the page address, for example an old or edited link. Trying again cannot help.
+  if (error instanceof HttpError && error.status === 400) {
+    return <Empty title="A filter in the page address is not valid"><p role="alert">{error.message} Change the filters, or open the page again from the menu.</p></Empty>;
+  }
   return (
     <div role="alert" className="px-4 py-16 text-center">
-      <p className="text-base font-semibold">Could not load {what}</p>
+      <p className="text-base font-semibold">{`Could not load ${what}`}</p>
       <p className="mt-1 text-soft">{problemText(error)}</p>
       <Button className="mt-4" onClick={onRetry}>
         Try again

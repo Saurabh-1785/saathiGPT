@@ -14,7 +14,7 @@ import { phoneToShow } from '../sync/ingest.ts';
 import type { Sync } from '../sync/poll.ts';
 import { type TmsClient, TmsError, type TmsTenant } from '../tms/client.ts';
 import { COOKIE, notSignedIn } from './auth.ts';
-import { ApiError } from './errors.ts';
+import { ApiError, parsed } from './errors.ts';
 import { readingRoutes, type ReadingDeps } from './ops-read.ts';
 
 export type OpsDeps = ReadingDeps & {
@@ -33,11 +33,12 @@ export type OpsDeps = ReadingDeps & {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BRAND_BODY_LIMIT = 16 * 1024;
 
-const note = z.string().trim().min(1).max(500);
-const Message = z.object({ text: z.string().trim().min(1).max(2000) });
+const note = z.string().trim().min(1, 'Write a note.').max(500, 'Write at most 500 characters.');
+const Message = z.object({ text: z.string().trim().min(1, 'Write a message.').max(2000, 'Write at most 2,000 characters.') });
 const Close = z.object({ note });
 const Settle = z.object({ in_tms: z.boolean(), note });
-const minutes = z.number().int().min(1).max(1440);
+const WHOLE_MINUTES = 'Write a whole number of minutes from 1 to 1,440.';
+const minutes = z.number(WHOLE_MINUTES).int(WHOLE_MINUTES).min(1, WHOLE_MINUTES).max(1440, WHOLE_MINUTES);
 const setOf = <T extends string>(values: readonly T[]) => z.array(z.enum(values)).transform((v) => [...new Set(v)]);
 // Strict: there is no field that could allow a refund or a discount (section 8.11).
 const Brand = z.strictObject({
@@ -55,13 +56,6 @@ const Policy = z.strictObject({
   reattempt_after_rto: z.enum(['auto', 'human', 'recent']),
   second_address: rule,
 });
-
-export function parsed<T>(schema: z.ZodType<T>, body: unknown): T {
-  const result = schema.safeParse(body);
-  if (result.success) return result.data;
-  const fields = [...new Set(result.error.issues.map((i) => i.path.join('.') || 'the body'))].join(', ');
-  throw new ApiError(400, 'invalid_request', `Missing or not valid: ${fields}.`);
-}
 
 export function idOf(req: FastifyRequest): string {
   const { id } = req.params as { id: string };

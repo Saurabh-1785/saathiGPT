@@ -71,7 +71,7 @@ export const LANGUAGE: Record<string, string> = { en: 'English', hinglish: 'Hing
 export const OUTCOME: Record<string, string> = {
   reattempt: 'Re-attempt', address_updated: 'Address updated', prepaid: 'Prepaid', rto: 'RTO', opted_out: 'Opted out', none: 'No outcome yet',
 };
-export const SOURCE: Record<string, string> = { live: 'Live', demo: 'Demo page', eval: 'Test hook' };
+export const SOURCE: Record<string, string> = { live: 'Live', demo: 'Demo (simulated)', eval: 'Test hook' };
 export const DETAIL: Record<string, string> = { line1: 'House number and area', landmark: 'Landmark', pincode: 'Pincode', date: 'Day', slot: 'Slot' };
 export const GOAL: Record<string, string> = { reattempt: 'Re-attempt', address: 'New address', prepaid: 'Online payment', rto: 'Return to sender' };
 export const PAYMENT: Record<string, string> = { COD: 'Cash on delivery', PREPAID_PENDING: 'Online, link sent by the TMS', PREPAID: 'Prepaid' };

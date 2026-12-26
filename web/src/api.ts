@@ -10,12 +10,20 @@ export type Chat = { brand: string; item: string | null; language: ChatLang; can
 export class HttpError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string, message: string) {
+  // What is wrong with each field of the form that was sent.
+  readonly fields: Record<string, string>;
+  constructor(status: number, code: string, message: string, fields: Record<string, string> = {}) {
     super(message);
     this.status = status;
     this.code = code;
+    this.fields = fields;
   }
 }
+
+export const fieldError = (e: unknown, field: string): string | undefined => (e instanceof HttpError ? e.fields[field] : undefined);
+// The chat page sends only a text. The server refuses it for one reason: too many characters (400) or, in
+// Hindi and Tamil, where a letter takes 3 bytes, too many bytes (413). Sending it again cannot help.
+export const isTooLong = (e: unknown): boolean => e instanceof HttpError && (e.status === 400 || e.status === 413);
 
 export async function call<T>(method: 'GET' | 'POST' | 'PUT', url: string, body?: unknown, timeoutMs = 30_000, headers: Record<string, string> = {}): Promise<T> {
   let res: Response;
@@ -29,8 +37,8 @@ export async function call<T>(method: 'GET' | 'POST' | 'PUT', url: string, body?
   } catch {
     throw new HttpError(0, 'offline', 'No answer from the server.');
   }
-  const json = (await res.json().catch(() => null)) as { error?: { code: string; message: string } } | null;
-  if (!res.ok) throw new HttpError(res.status, json?.error?.code ?? 'error', json?.error?.message ?? `HTTP ${res.status}`);
+  const json = (await res.json().catch(() => null)) as { error?: { code: string; message: string; fields?: Record<string, string> } } | null;
+  if (!res.ok) throw new HttpError(res.status, json?.error?.code ?? 'error', json?.error?.message ?? `HTTP ${res.status}`, json?.error?.fields);
   return json as T;
 }
 

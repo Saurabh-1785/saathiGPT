@@ -2,12 +2,13 @@
 // - Every word on the page comes from PAGE_TEXT in src/chat/page-text.ts (rule 4).
 // - A message shows "sending", then its time, or "not sent" with a retry button. A retry sends the
 //   same client_msg_id, so the server handles it once (it answers the first result again).
+// - A message that is too long comes back into the box with the reason, because a retry cannot help.
 // - It checks for new messages every 3 seconds while the tab is visible, so a late confirmation
 //   after "noted" appears by itself.
 // - After STOP the box is replaced by a closed notice.
 import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PAGE_TEXT } from '../../../src/chat/page-text.ts';
-import { type Chat, chatApi, type ChatLang, type ChatMessage, HttpError } from '../api.ts';
+import { type Chat, chatApi, type ChatLang, type ChatMessage, HttpError, isTooLong } from '../api.ts';
 import { Bubble, Typing } from '../components/Bubble.tsx';
 
 type Pending = { id: string; text: string; status: 'sending' | 'failed' };
@@ -29,6 +30,7 @@ export function ChatPage({ token }: { token: string }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
   const [draft, setDraft] = useState('');
+  const [tooLong, setTooLong] = useState(false);
   const lastSeq = useRef(0);
   const endRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLTextAreaElement>(null);
@@ -111,6 +113,12 @@ export function ChatPage({ token }: { token: string }) {
         merge([{ seq: r.accepted_seq, from: 'me', text: p.text, at: new Date().toISOString(), client_msg_id: p.id }, ...r.messages]);
         void load();
       } catch (e) {
+        if (isTooLong(e)) {
+          setPending((prev) => prev.filter((x) => x.id !== p.id));
+          setDraft((typed) => (typed ? `${p.text}\n${typed}` : p.text));
+          setTooLong(true);
+          return;
+        }
         setPending((prev) => prev.map((x) => (x.id === p.id ? { ...x, status: 'failed' } : x)));
         if (e instanceof HttpError && e.status === 409) setInfo((c) => c && { ...c, can_write: false });
       }
@@ -124,6 +132,7 @@ export function ChatPage({ token }: { token: string }) {
     if (!text) return;
     const p = { id: newMessageId(), text };
     setDraft('');
+    setTooLong(false);
     setPending((prev) => [...prev, { ...p, status: 'sending' }]);
     void post(p);
   }
@@ -193,7 +202,8 @@ export function ChatPage({ token }: { token: string }) {
       </main>
 
       {info.can_write ? (
-        <form onSubmit={submit} className="flex items-end gap-2 border-t border-black/5 bg-white px-2 pt-2" style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}>
+        <form onSubmit={submit} className="flex flex-wrap items-end gap-2 border-t border-black/5 bg-white px-2 pt-2" style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}>
+          {tooLong && <p id="too-long" role="alert" className="msg w-full px-2 text-sm font-medium text-red-700">{t('too_long')}</p>}
           <textarea
             ref={boxRef}
             rows={1}
@@ -202,9 +212,14 @@ export function ChatPage({ token }: { token: string }) {
             enterKeyHint="send"
             placeholder={t('placeholder')}
             aria-label={t('placeholder')}
-            onChange={(e) => setDraft(e.target.value)}
+            aria-invalid={tooLong}
+            aria-describedby={tooLong ? 'too-long' : undefined}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setTooLong(false);
+            }}
             onKeyDown={onKey}
-            className="min-h-11 flex-1 resize-none rounded-2xl border border-black/10 bg-paper px-4 py-2.5 text-[16px] leading-snug outline-none focus:border-ink-soft"
+            className="min-h-11 min-w-0 flex-1 resize-none rounded-2xl border border-black/10 bg-paper px-4 py-2.5 text-[16px] leading-snug outline-none focus:border-ink-soft"
           />
           <button type="submit" disabled={!draft.trim()} className="h-11 shrink-0 rounded-2xl bg-amber-deep px-4 font-semibold text-white disabled:opacity-40">
             {t('send')}

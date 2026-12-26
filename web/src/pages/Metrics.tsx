@@ -2,13 +2,14 @@
 // delivery, and these customers are simulated. A number over nothing says "No data yet".
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
-import { Failed, FIELD, Loading } from '../components/ui.tsx';
+import { fieldError } from '../api.ts';
+import { Failed, FIELD, FieldProblem, Loading } from '../components/ui.tsx';
 import { NO_DATA, rateText, rupeesText, spanText } from '../metrics-text.ts';
 import { type Metrics, opsApi } from '../ops-api.ts';
 import { setParam } from '../router.ts';
 import { dayText, fullTime, OUTCOME, SOURCE } from '../words.ts';
 
-function Filters({ params, from, to }: { params: URLSearchParams; from: string; to: string }) {
+function Filters({ params, from, to, error }: { params: URLSearchParams; from: string; to: string; error: unknown }) {
   const brands = useQuery({ queryKey: ['brands'], queryFn: opsApi.brands });
   const field = `${FIELD} mt-1 font-normal`;
   const pick = (key: string, label: string, options: [string, string][]) => (
@@ -24,6 +25,7 @@ function Filters({ params, from, to }: { params: URLSearchParams; from: string; 
     <label className="block text-[13px] font-semibold">
       {label}
       <input type="date" value={value} {...limit} onChange={(e) => e.target.value && setParam(params, key, e.target.value)} className={field} />
+      <FieldProblem error={error} field={key} />
     </label>
   );
   return (
@@ -123,8 +125,9 @@ export function MetricsPage({ params }: { params: URLSearchParams }) {
         <p className="font-semibold">A booked re-attempt is not a delivery. The sandbox does not tell us if the parcel arrived.</p>
         <p className="font-semibold">These customers are simulated.</p>
       </div>
-      <Filters params={params} from={params.get('from') ?? m?.from ?? ''} to={params.get('to') ?? m?.to ?? ''} />
+      <Filters params={params} from={params.get('from') ?? m?.from ?? ''} to={params.get('to') ?? m?.to ?? ''} error={metrics.error} />
       {metrics.isPending ? <Loading what="metrics" />
+        : fieldError(metrics.error, 'from') || fieldError(metrics.error, 'to') ? <p className="text-soft">Choose other days to see the numbers.</p>
         : metrics.isError ? <Failed what="metrics" error={metrics.error} onRetry={() => void metrics.refetch()} />
         : <div className={metrics.isPlaceholderData ? 'opacity-50' : ''}>
             <p className="mb-2 text-soft">First messages from {dayText(m!.from)} to {dayText(m!.to)}, Indian days</p>

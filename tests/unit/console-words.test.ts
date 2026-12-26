@@ -6,7 +6,7 @@ import type { TimelineEvent, Write } from '../../web/src/ops-api.ts';
 import { answersOf, describe, statusOf } from '../../web/src/timeline-text.ts';
 import { NO_DATA, rateText, rupeesText, spanText } from '../../web/src/metrics-text.ts';
 import { leaveQuestion, needsActionHint } from '../../web/src/takeover-text.ts';
-import { ago, changeText, fullTime, STATE } from '../../web/src/words.ts';
+import { ago, changeText, fullTime, SOURCE, STATE } from '../../web/src/words.ts';
 
 const event = (type: string, o: Partial<TimelineEvent> = {}): TimelineEvent => ({ id: '1', type, actor: 'agent', by: null, at: '2026-12-24T04:30:00Z', data: {}, write: null, text: null, ...o });
 const write = (o: Partial<Write> = {}): Write => ({
@@ -49,6 +49,12 @@ group('timeline', () => {
     expect(statusOf(write({ status: 'rejected', last_http: 422, last_error: 'BAD_DATE' })).label).toBe('Refused by the TMS');
     expect(answersOf(late, [])).toEqual([]);
     expect(describe(event('tms_write_rejected', { actor: 'worker', data: { code: 'DATE_PASSED' } }))).toEqual({ title: 'Not sent: the booked time had already passed' });
+  });
+});
+
+group('source', () => {
+  it('a demo chat is called simulated', () => {
+    expect(SOURCE).toEqual({ live: 'Live', demo: 'Demo (simulated)', eval: 'Test hook' });
   });
 });
 

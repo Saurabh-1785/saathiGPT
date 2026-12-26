@@ -3,7 +3,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
 import { Tabs } from '../components/Tabs.tsx';
-import { Ago, Button, Empty, Failed, FIELD, Loading, Pager, Problem, problemText, StatusLabel } from '../components/ui.tsx';
+import { Ago, Button, Empty, Failed, FIELD, FieldProblem, FormProblem, Loading, Pager, StatusLabel } from '../components/ui.tsx';
 import { opsApi, type Problem as Row, type ProblemStatus } from '../ops-api.ts';
 import { linkTo, setParam } from '../router.ts';
 import { answerText, statusOf } from '../timeline-text.ts';
@@ -49,9 +49,10 @@ function Settle({ w, onSaved }: { w: Row; onSaved: (text: string) => void }) {
       <label className="block font-semibold">
         What did you see in the TMS?
         <input autoFocus required maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} className={`${FIELD} mt-1 font-normal`} />
+        <FieldProblem error={settle.error} field="note" />
       </label>
       <p className="text-[13px] text-soft">Saved on the timeline with your name. Nothing is sent to the TMS.</p>
-      {settle.isError && <Problem>{problemText(settle.error)}</Problem>}
+      <FormProblem error={settle.error} fields={['note']} />
       <div className="flex flex-wrap gap-2">
         <Button type="submit" kind="main" disabled={settle.isPending || !note.trim()}>{settle.isPending ? 'Saving…' : says.label}</Button>
         <Button disabled={settle.isPending} onClick={() => setSays(null)}>Cancel</Button>

@@ -2,7 +2,8 @@
 // The server tries again by itself, and uses a saved parcel when the TMS cannot make one; the button is
 // disabled while it runs.
 import { type FormEvent, useState } from 'react';
-import { createDemo, type DemoResult, HttpError } from '../api.ts';
+import { demoNameProblem } from '../../../src/rules/demo-name.ts';
+import { createDemo, type DemoResult, fieldError, HttpError } from '../api.ts';
 import { type DemoReason, exampleReply, MUMBAI_PINCODE, weekdayInIndia } from '../demo-examples.ts';
 
 const REASONS = [
@@ -60,17 +61,24 @@ export function DemoPage() {
   const [name, setName] = useState('Test Customer');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [nameError, setNameError] = useState<string | null>(null);
   const [result, setResult] = useState<DemoResult | null>(null);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
-    setBusy(true);
+    const customer_name = name.trim() || 'Test Customer';
+    const wrong = demoNameProblem(customer_name);
+    setNameError(wrong);
     setError(null);
+    if (wrong) return;
+    setBusy(true);
     try {
-      setResult(await createDemo({ reason_code: reason, language, customer_name: name.trim() || 'Test Customer' }));
+      setResult(await createDemo({ reason_code: reason, language, customer_name }));
     } catch (err) {
-      setError(problem(err));
+      const atName = fieldError(err, 'customer_name');
+      if (atName) setNameError(atName);
+      else setError(problem(err));
     } finally {
       setBusy(false);
     }
@@ -151,12 +159,18 @@ export function DemoPage() {
               <input
                 value={name}
                 maxLength={60}
-                onChange={(e) => setName(e.target.value)}
+                aria-invalid={nameError !== null}
+                aria-describedby={nameError ? 'name-error' : undefined}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setNameError(null);
+                }}
                 className="min-h-11 w-full rounded-xl border border-black/10 bg-paper px-3 text-[16px] outline-none focus:border-ink-soft"
               />
+              {nameError && <span id="name-error" role="alert" className="mt-1 block text-sm font-medium text-red-800">{nameError}</span>}
             </label>
 
-            {error && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+            {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
 
             <button type="submit" disabled={busy} className="min-h-12 w-full rounded-2xl bg-amber-deep font-semibold text-white disabled:opacity-50">
               {busy ? 'Creating…' : 'Create test NDR and open chat'}

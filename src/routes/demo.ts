@@ -6,9 +6,10 @@ import { z } from 'zod';
 import { istDate } from '../clock.ts';
 import type { Db } from '../db/client.ts';
 import * as q from '../db/queries.ts';
+import { demoNameProblem } from '../rules/demo-name.ts';
 import type { DemoStarter } from '../sync/demo.ts';
 import { type ErrorKind, TmsError } from '../tms/client.ts';
-import { ApiError } from './errors.ts';
+import { ApiError, parsed } from './errors.ts';
 
 export type DemoDeps = {
   enabled: boolean;
@@ -40,7 +41,10 @@ function failed(e: TmsError): ApiError {
 const DemoBody = z.object({
   reason_code: z.enum(['CUSTOMER_NOT_REACHABLE', 'ADDRESS_ISSUE', 'FUTURE_DELIVERY_REQUESTED', 'CUSTOMER_REFUSED', 'COD_NOT_READY']),
   language: z.enum(['en', 'hi', 'ta']).nullish(),
-  customer_name: z.string().trim().min(1).max(60).regex(/^[\p{L}\p{M} .'-]+$/u),
+  customer_name: z.string().trim().superRefine((name, ctx) => {
+    const message = demoNameProblem(name);
+    if (message) ctx.addIssue({ code: 'custom', message });
+  }),
 });
 
 export async function demoRoutes(app: FastifyInstance, d: DemoDeps): Promise<void> {
@@ -60,14 +64,10 @@ export async function demoRoutes(app: FastifyInstance, d: DemoDeps): Promise<voi
 
   app.post('/api/demo/conversations', { config: { rateLimit: { max: PER_HOUR_PER_IP, timeWindow: 60 * 60_000 } } }, async (req, reply) => {
     if (!d.enabled) throw new ApiError(404, 'not_found', 'Not found.');
-    const body = DemoBody.safeParse(req.body);
-    if (!body.success) {
-      throw new ApiError(400, 'invalid_request', 'reason_code must be one of the five reasons, language en, hi or ta, and customer_name 1 to 60 letters.');
-    }
+    const { reason_code, language, customer_name } = parsed(DemoBody, req.body);
     if (!takeOneOfToday()) throw new ApiError(429, 'too_many_requests', 'The demo made 150 test NDRs today. Try again tomorrow.');
     await d.ready();
 
-    const { reason_code, language, customer_name } = body.data;
     const { conversationId, awb, backupCity } = await d.starter
       .start({ reason_code, language: language ?? null, customer_name })
       .catch((e: unknown) => {

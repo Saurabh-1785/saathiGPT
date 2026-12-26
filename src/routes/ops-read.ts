@@ -17,9 +17,9 @@ import { maskPhones } from '../read/mask.ts';
 import { isSlotOpen, type SlotCloses, SLOTS, validDays } from '../rules/dates.ts';
 import type { OpsUser } from '../session.ts';
 import { activeNow, type ChangePolicy, DEFAULT_POLICY } from '../write/policy.ts';
-import { ApiError } from './errors.ts';
+import { ApiError, parsed } from './errors.ts';
 import { createMetrics } from './ops-metrics.ts';
-import { idOf, parsed } from './ops.ts';
+import { idOf } from './ops.ts';
 
 export type Alert = 'tms_key_rejected' | 'llm_credit' | 'llm_failing' | 'llm_cap' | 'no_sync';
 export type Health = { sync: { on: boolean; last_success_at: string | null }; alerts: Alert[] };
@@ -94,8 +94,8 @@ const ShipmentsQuery = z.strictObject({
 
 const DAYS_SHOWN = 7;
 const MetricsQuery = z.strictObject({
-  from: z.iso.date().optional(),
-  to: z.iso.date().optional(),
+  from: z.iso.date('Choose a day.').optional(),
+  to: z.iso.date('Choose a day.').optional(),
   brand: z.string().max(100).optional(),
   source: z.string().transform((v) => v.split(',')).pipe(z.array(z.enum(['live', 'demo', 'eval']))).optional(),
 });
@@ -255,7 +255,10 @@ export function readingRoutes(app: FastifyInstance, d: ReadingDeps, userOf: (req
     const f = parsed(MetricsQuery, req.query);
     const to = f.to ?? istDate();
     const from = f.from ?? addDays(to, 1 - DAYS_SHOWN);
-    if (from > to) throw new ApiError(400, 'invalid_request', 'The first day is after the last day.');
+    if (from > to) {
+      const message = 'The first day is after the last day.';
+      throw new ApiError(400, 'invalid_request', message, { from: message });
+    }
     return metrics({ from, to, brand: f.brand || null, sources: f.source ?? null });
   });
 

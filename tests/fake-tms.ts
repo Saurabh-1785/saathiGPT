@@ -277,7 +277,7 @@ export class FakeTms {
     }
     if (method === 'POST' && p === '/v1/webhooks') return { status: 201, body: { url: body?.url, events: ['ndr.created'] } };
     if (method === 'POST' && p === '/v1/sandbox/ndr') {
-      const ndr = this.addNdr(key, { reason: body?.reason_code, language: body?.language ?? null, brand: 'Wakefit' });
+      const ndr = this.addNdr(key, { reason: body?.reason_code, language: body?.language ?? null, brand: 'Wakefit', name: body?.customer_name });
       return { status: 201, body: publicNdr(ndr) };
     }
 

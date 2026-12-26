@@ -7,6 +7,7 @@ export const PAGE_TEXT = {
   send: { en: "Send", hinglish: "Bhejein", hi: "भेजें", ta: "அனுப்பு" },
   sending: { en: "Sending…", hinglish: "Bhej rahe hain…", hi: "भेजा जा रहा है…", ta: "அனுப்புகிறது…" },
   failed: { en: "Not sent.", hinglish: "Nahi gaya.", hi: "नहीं भेजा गया।", ta: "அனுப்பப்படவில்லை." },
+  too_long: { en: "This message is too long. Please send a shorter one.", hinglish: "Yeh message bahut lamba hai. Chhota message bhejiye.", hi: "यह संदेश बहुत लंबा है। छोटा संदेश भेजें।", ta: "இந்தச் செய்தி மிக நீளமானது. சுருக்கமாக அனுப்புங்கள்." },
   retry: { en: "Retry", hinglish: "Phir bhejein", hi: "फिर भेजें", ta: "மீண்டும் அனுப்பு" },
   typing: { en: "Writing a reply…", hinglish: "Jawab likh rahe hain…", hi: "जवाब लिखा जा रहा है…", ta: "பதில் எழுதுகிறது…" },
   closed: { en: "You stopped messages from us. This chat is closed.", hinglish: "Aapne hamare messages band kar diye hain. Yeh chat band hai.", hi: "आपने हमारे संदेश बंद कर दिए हैं। यह चैट बंद है।", ta: "எங்கள் செய்திகளை நிறுத்திவிட்டீர்கள். இந்த உரையாடல் முடிந்தது." },

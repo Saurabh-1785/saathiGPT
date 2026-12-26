@@ -4,26 +4,32 @@ import { z } from 'zod';
 import type { Action, ChatContext } from '../db/queries.ts';
 import { allowsAction, type Action as BrandAction } from '../rules/brand.ts';
 import { isSlotOpen, SLOTS } from '../rules/dates.ts';
-import { checkPincode } from '../rules/pincode.ts';
+import { checkPincode, isPincode, NOT_A_PINCODE } from '../rules/pincode.ts';
 import { RTO_REASON, type StepContext } from './proposals.ts';
 import { Refusal } from './refusal.ts';
 
 const replace = z.boolean().optional();
+const UP_TO_200 = 'Write at most 200 characters.';
 
 export const OpsActionBody = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('reattempt'), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), slot: z.enum(SLOTS), note: z.string().trim().max(200).optional(), replace }),
-  z.strictObject({ kind: z.literal('address'), line1: z.string().trim().min(1).max(200), landmark: z.string().trim().max(200).default(''), pincode: z.string().trim(), replace }),
+  z.strictObject({
+    kind: z.literal('reattempt'), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Choose a day.'), slot: z.enum(SLOTS, 'Choose a slot.'),
+    note: z.string().trim().max(200, UP_TO_200).optional(), replace,
+  }),
+  z.strictObject({
+    kind: z.literal('address'), line1: z.string().trim().min(1, 'Write the address.').max(200, UP_TO_200),
+    landmark: z.string().trim().max(200, UP_TO_200).default(''), pincode: z.string().trim(), replace,
+  }),
   z.strictObject({ kind: z.literal('prepaid'), replace }),
-  z.strictObject({ kind: z.literal('rto'), reason: z.enum(Object.values(RTO_REASON)), replace }),
+  z.strictObject({ kind: z.literal('rto'), reason: z.enum(Object.values(RTO_REASON), 'Choose a reason.'), replace }),
 ]);
 export type OpsAction = z.input<typeof OpsActionBody>;
 
 // Section 8.5. Also asked by the form when the pincode field loses focus, before anything is sent.
 export async function assertPincode(pincode: string, city: string, served: StepContext['served']): Promise<void> {
-  const wellFormed = /^[1-9]\d{5}$/.test(pincode);
-  const check = checkPincode(pincode, city, wellFormed ? await served(pincode) : false);
+  const check = checkPincode(pincode, city, isPincode(pincode) ? await served(pincode) : false);
   if (check === 'unchecked') throw new Refusal('tms_unavailable', 'The TMS could not check this pincode. Try again in a minute.');
-  if (check === 'pin.wrong_length') throw new Refusal('invalid_pincode', 'A pincode has 6 digits and does not start with 0.');
+  if (check === 'pin.wrong_length') throw new Refusal('invalid_pincode', NOT_A_PINCODE);
   if (check === 'pin.other_city') throw new Refusal('invalid_pincode', `This pincode is not in ${city}.`);
   if (check === 'pin.not_served') throw new Refusal('invalid_pincode', 'We do not deliver to this pincode.');
 }

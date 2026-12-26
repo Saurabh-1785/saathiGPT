@@ -2,7 +2,7 @@
 // form as it stands, before it is saved.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, type ReactNode, useState } from 'react';
-import { Button, Empty, Failed, FIELD, Loading, Problem, problemText } from '../components/ui.tsx';
+import { Button, Empty, Failed, FIELD, FieldProblem, FormProblem, Loading } from '../components/ui.tsx';
 import { openingPreview } from '../opening-preview.ts';
 import { type Brand, type BrandSettings, opsApi } from '../ops-api.ts';
 import { GOAL, LANGUAGE, REASON } from '../words.ts';
@@ -58,6 +58,7 @@ function Form({ brand, isAdmin }: { brand: Brand; isAdmin: boolean }) {
       <span className="mt-1 flex items-center gap-2">
         <input type="number" min={1} max={1440} required disabled={off} value={Number.isNaN(s[key]) ? '' : s[key]} onChange={(e) => set({ [key]: e.target.valueAsNumber })} className={`${FIELD} w-24! disabled:bg-paper`} />minutes
       </span>
+      {minutesOk(s[key]) ? <FieldProblem error={save.error} field={key} /> : <span role="alert" className="mt-1 block border-l-4 border-ink pl-2 font-medium">A whole number from 1 to 1,440.</span>}
     </label>
   );
 
@@ -73,9 +74,8 @@ function Form({ brand, isAdmin }: { brand: Brand; isAdmin: boolean }) {
         <Row label="Allowed actions">{ACTIONS.map((a) => check(GOAL[a]!, s.allowed_actions.includes(a), () => set({ allowed_actions: toggle(s.allowed_actions, a) })))}</Row>
         <Row label="Languages">{LANGUAGES.map((l) => check(l === 'en' ? 'English, always on' : LANGUAGE[l]!, s.languages.includes(l), () => set({ languages: toggle(s.languages, l) }), off || l === 'en'))}</Row>
         <div className="flex flex-wrap gap-x-6 gap-y-3">{minutes('Reminder after', 'remind_after_min')}{minutes('Pass to a person after', 'handoff_after_min')}</div>
-        {!valid && <Problem>Both times must be whole minutes from 1 to 1,440.</Problem>}
         <p className="text-soft">Refunds and discounts cannot be switched on.</p>
-        {save.isError && <Problem>{problemText(save.error)}</Problem>}
+        <FormProblem error={save.error} fields={['remind_after_min', 'handoff_after_min']} />
         {isAdmin && (
           <div className="flex items-center gap-3">
             <Button type="submit" kind="main" disabled={!changed || !valid || save.isPending}>{save.isPending ? 'Saving…' : 'Save'}</Button>

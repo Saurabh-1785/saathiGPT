@@ -53,8 +53,9 @@ export function maskText(text: string, customerNames: string[]): MaskedText {
   s = s.replace(ID, labeller('ID'));
   s = s.replace(NUMBER, labeller('NUMBER'));
 
-  // The customer's own name: full name first, then each part of 2 letters or more.
-  const parts = customerNames.flatMap((n) => [n.trim(), ...n.trim().split(/\s+/)]).filter((p) => p.length >= 2);
+  // The customer's own name: full name first, then each part of 2 letters or more. A part with no letter,
+  // such as the 10 of "Test Customer 10" on /demo, stays: it could be an hour or a date in the message.
+  const parts = customerNames.flatMap((n) => [n.trim(), ...n.trim().split(/\s+/)]).filter((p) => p.length >= 2 && /\p{L}/u.test(p));
   for (const part of [...new Set(parts)].sort((a, b) => b.length - a.length)) {
     s = s.replace(new RegExp(`(?<![\\p{L}\\p{M}])${escape(part)}(?![\\p{L}\\p{M}])`, 'giu'), '[NAME_1]');
   }

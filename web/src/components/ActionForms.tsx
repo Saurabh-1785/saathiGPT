@@ -1,12 +1,13 @@
 // What a person can do in a chat (section 10.4). The server checks every rule again; this page only
 // offers what can work: days without Sundays, open slots, actions the brand allows.
 import { type FormEvent, type ReactNode, useState } from 'react';
+import { isPincode, NOT_A_PINCODE } from '../../../src/rules/pincode.ts';
 import { type ActionBody, type Change, type Detail, opsApi, type Slot } from '../ops-api.ts';
 import { linkTo } from '../router.ts';
 import { leaveQuestion } from '../takeover-text.ts';
 import { useChange, useChanging } from '../use-change.ts';
 import { changeText, dayText, slotText } from '../words.ts';
-import { Button, FIELD, Problem, problemText } from './ui.tsx';
+import { Button, FIELD, FieldProblem, FormProblem, Problem, problemText } from './ui.tsx';
 
 type FormProps = { chat: Detail; onDone: (message: string) => void; onCancel: () => void };
 
@@ -21,11 +22,12 @@ function useAction(chat: Detail, onDone: (message: string) => void) {
   return useChange(chat.id, (body: ActionBody) => opsApi.act(chat.id, body), (r) => onDone(resultText(r.status)));
 }
 
-function Submit({ chat, pending, label, error, onCancel, disabled = false }: { chat: Detail; pending: boolean; label: string; error: unknown; onCancel: () => void; disabled?: boolean }) {
+// `fields`: the ones whose problem the form shows itself, at the field.
+function Submit({ chat, pending, label, error, fields, onCancel, disabled = false }: { chat: Detail; pending: boolean; label: string; error: unknown; fields?: string[]; onCancel: () => void; disabled?: boolean }) {
   const changing = useChanging(chat.id);
   return (
     <div className="space-y-2">
-      {error !== null && <Problem>{problemText(error)}</Problem>}
+      <FormProblem error={error} {...(fields ? { fields } : {})} />
       <div className="flex gap-2">
         <Button type="submit" kind="main" disabled={disabled || changing || chat.write_running}>{pending ? 'Waiting for the TMS…' : label}</Button>
         <Button onClick={onCancel} disabled={pending}>Cancel</Button>
@@ -74,6 +76,7 @@ function BookForm({ chat, onDone, onCancel }: FormProps) {
             </label>
           ))}
         </div>
+        <FieldProblem error={action.error} field="date" />
       </fieldset>
       <fieldset>
         <legend className="mb-1 font-semibold">Slot</legend>
@@ -85,13 +88,15 @@ function BookForm({ chat, onDone, onCancel }: FormProps) {
             </label>
           ))}
         </div>
+        <FieldProblem error={action.error} field="slot" />
       </fieldset>
       <label className="block font-semibold">
         Note for the courier <span className="font-normal text-soft">(optional)</span>
         <input value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} className={`${FIELD} mt-1 font-normal`} />
+        <FieldProblem error={action.error} field="note" />
       </label>
       <Replace chat={chat} checked={replace} onChange={setReplace} />
-      <Submit chat={chat} pending={action.isPending} label="Book re-attempt" error={action.error} onCancel={onCancel} disabled={!date || !slot || (chat.booking !== null && !replace)} />
+      <Submit chat={chat} pending={action.isPending} label="Book re-attempt" error={action.error} fields={['date', 'slot', 'note']} onCancel={onCancel} disabled={!date || !slot || (chat.booking !== null && !replace)} />
     </form>
   );
 }
@@ -107,6 +112,7 @@ function AddressForm({ chat, onDone, onCancel }: FormProps) {
   async function checkPincode() {
     const pin = pincode.trim();
     if (!pin || check?.pin === pin) return;
+    if (!isPincode(pin)) return setCheck({ pin, text: NOT_A_PINCODE, ok: false });
     setCheck({ pin, text: 'Checking the pincode…', ok: true });
     // An answer for a pincode that has changed since is dropped.
     const answer = (text: string, ok: boolean) => setCheck((now) => (now?.pin === pin ? { pin, text, ok } : now));
@@ -125,14 +131,15 @@ function AddressForm({ chat, onDone, onCancel }: FormProps) {
   const field = `${FIELD} mt-1 font-normal`;
   return (
     <form onSubmit={submit} className="space-y-3">
-      <label className={label}>House number, street and area<input required maxLength={200} value={line1} onChange={(e) => setLine1(e.target.value)} className={field} /></label>
-      <label className={label}>Landmark <span className="font-normal text-soft">(empty if there is none)</span><input maxLength={200} value={landmark} onChange={(e) => setLandmark(e.target.value)} className={field} /></label>
+      <label className={label}>House number, street and area<input required maxLength={200} value={line1} onChange={(e) => setLine1(e.target.value)} className={field} /><FieldProblem error={action.error} field="line1" /></label>
+      <label className={label}>Landmark <span className="font-normal text-soft">(empty if there is none)</span><input maxLength={200} value={landmark} onChange={(e) => setLandmark(e.target.value)} className={field} /><FieldProblem error={action.error} field="landmark" /></label>
       <label className={label}>
         Pincode in {s.city}
         <input required inputMode="numeric" maxLength={6} value={pincode} onChange={(e) => setPincode(e.target.value)} onBlur={() => void checkPincode()} aria-describedby="pincode-check" className={field} />
+        <FieldProblem error={action.error} field="pincode" />
       </label>
       <p id="pincode-check" role="status" className={check && !check.ok ? 'font-semibold' : 'text-soft'}>{check?.pin === pincode.trim() ? check.text : 'Checked when you leave the field.'}</p>
-      <Submit chat={chat} pending={action.isPending} label="Update address" error={action.error} onCancel={onCancel} disabled={!line1.trim() || !pincode.trim() || (check?.pin === pincode.trim() && !check.ok)} />
+      <Submit chat={chat} pending={action.isPending} label="Update address" error={action.error} fields={['line1', 'landmark', 'pincode']} onCancel={onCancel} disabled={!line1.trim() || !pincode.trim() || (check?.pin === pincode.trim() && !check.ok)} />
     </form>
   );
 }
@@ -159,10 +166,11 @@ function RtoForm({ chat, onDone, onCancel }: FormProps) {
           <option value="">Choose a reason</option>
           {chat.rto_reasons.map((r) => <option key={r}>{r}</option>)}
         </select>
+        <FieldProblem error={action.error} field="reason" />
       </label>
       <Replace chat={chat} checked={replace} onChange={setReplace} />
       <p>The parcel goes back to the brand. Mark it as RTO?</p>
-      <Submit chat={chat} pending={action.isPending} label="Mark RTO" error={action.error} onCancel={onCancel} disabled={!reason || (chat.booking !== null && !replace)} />
+      <Submit chat={chat} pending={action.isPending} label="Mark RTO" error={action.error} fields={['reason']} onCancel={onCancel} disabled={!reason || (chat.booking !== null && !replace)} />
     </form>
   );
 }
@@ -177,8 +185,9 @@ function CloseForm({ chat, onDone, onCancel }: FormProps) {
       <label className="block font-semibold">
         Why do you close it?
         <input required maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} className={`${FIELD} mt-1 font-normal`} />
+        <FieldProblem error={close.error} field="note" />
       </label>
-      <Submit chat={chat} pending={close.isPending} label={question ? 'Close anyway' : 'Close chat'} error={close.error} onCancel={onCancel} disabled={!note.trim()} />
+      <Submit chat={chat} pending={close.isPending} label={question ? 'Close anyway' : 'Close chat'} error={close.error} fields={['note']} onCancel={onCancel} disabled={!note.trim()} />
     </form>
   );
 }
