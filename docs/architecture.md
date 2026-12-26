@@ -219,6 +219,18 @@ The masker leaves a name part without letters alone, so "Test Customer 10" does 
 **26 December. Another TMS key for our own tenant.** `npm run switch-key` changes the key in the same tenant row, so opt-outs stay; open writes go to a person, because nobody can tell if the old key sent them. Open NDRs with no chat are deleted and imported again, so nothing of the old key is left for the demo or the sync to stumble over.
 The new key can list the same people under other parcel numbers, so `oldCustomerNdrs` holds back the first message for a phone we dealt with before the switch (`app_settings.tms_key_switched_at`), unless the delivery failed after it.
 
+**26 December. Digits and introductions (sections 7.1 and 7.5).** Digits of every script become 0-9 before anything is masked, for Sarvam, the logs and the console, so the console shows "२८" as "28".
+A message that says who somebody is ("my name is", "मैं ... बोल रही हूँ") is read by our own reader only, and stands as `[INTRODUCTION]` in the history Sarvam gets, because a name in another script or of another person cannot be found from the shipment.
+
+**26 December. Place words that only block Sarvam (section 7.3).** Words such as गाँव, जिला, मंज़िल, மாடி and gaon keep a message from Sarvam (`mayHoldAddress`), but the address detector and `isNewAddress` do not know them.
+So "I am in the village, send it after 3 days" is still only a request for a day.
+
+**26 December. The confirmed address is the written address (section 8.6 said: cut to 120 characters).** The house line and landmark lose links and control characters once, before the draft, and the same text is shown and written.
+A part over 200 characters goes to a person with the whole text; nothing is cut. Item, brand, name and city are still cut at 120.
+
+**26 December. Desk promises (section 8.6).** The check on texts typed by the desk also uses the reader's own list of money requests, and the same promises in other words: "money back", "10 percent off", "no delivery charge", a waived fee.
+It would rather stop a harmless text such as "we cannot give your money back"; the approved reply says that.
+
 ## Known limits
 
 - **28 TMS calls in 61 seconds per key.** The TMS allows 30 in 60 seconds, and we stay below it. Every start of a chat, booking, pincode check and read-back is one call, and all chats on one key share the 28. Different keys do not share.

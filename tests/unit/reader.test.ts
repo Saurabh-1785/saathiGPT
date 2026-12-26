@@ -55,6 +55,36 @@ describe('7.1 order of checks', () => {
     expect(seen).toEqual([]);
   });
 
+  it.each([
+    'my name is Rakesh, he will come once the kids are back', 'this is Rakesh speaking, once the kids are back', 'main Rakesh bol raha hoon, baad mein dekhte hain',
+    'मेरा नाम राकेश है, बाद में देखते हैं', 'मैं प्रिया शर्मा बोल रही हूँ, बाद में देखते हैं', 'என் பெயர் ராகேஷ், பிறகு பார்க்கலாம்', 'நான் பிரியா பேசுகிறேன், பிறகு பார்க்கலாம்',
+    'are you a bot? main Rakesh bol raha hoon, baad mein dekhte hain',
+  ])('3. somebody says who they are: the local reader handles it, the LLM never sees it: %j', async (t) => {
+    const { llm, seen } = spyLlm();
+    const r = await readMessage(t, { customerNames: ['Priya Sharma'] }, llm);
+    expect(r.route).toBe('local');
+    expect(r.hasAddress).toBe(false);
+    expect(seen).toEqual([]);
+  });
+
+  it('3. an introduction with a request: the local reader reads the request', async () => {
+    const { llm, seen } = spyLlm();
+    const r = await readMessage('main Rakesh bol raha hoon, kal shaam bhej do', { customerNames: [] }, llm);
+    expect(r.result).toMatchObject({ source: 'local', intents: ['reschedule'], day: { offsetDays: 1 }, slot: 'evening' });
+    expect(seen).toEqual([]);
+  });
+
+  it.each(['ग्राम रामपुर, बाद में देखते हैं', 'gaon mein hoon, baad mein dekhte hain', 'நாங்கள் கிராமத்தில் இருக்கிறோம், பிறகு பார்க்கலாம்'])(
+    '2. a place word: the LLM never sees it, now or as history, and it is no new address: %j', async (t) => {
+      const { llm, seen } = spyLlm();
+      const r = await readMessage(t, { customerNames: [] }, llm);
+      expect(r.route).toBe('local');
+      expect(r.hasAddress).toBe(true);
+      expect(r.result.address).toBeUndefined();
+      expect(r.result.intents).not.toContain('fix_address');
+      expect(seen).toEqual([]);
+    });
+
   it.each(['yes', 'nahi', 'HELP', 'shaam', 'மாலை'])('4. plain yes, no, HELP or a bare slot word is handled in code: %j', async (t) => {
     const { llm, seen } = spyLlm();
     const r = await readMessage(t, { customerNames: [] }, llm);

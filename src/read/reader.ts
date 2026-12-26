@@ -2,7 +2,7 @@
 //   1. STOP rules: opt out or ask. No LLM.
 //      Then "are you a bot?" is found in code and cut out (section 11.6). The rows below read the rest.
 //   2. The address detector finds something: the local reader handles the whole message. No LLM.
-//   3. The chat waits for an address part: local reader. No LLM.
+//   3. The chat waits for an address part, or the message says who somebody is: local reader. No LLM.
 //   4. Plain yes, no, HELP or a bare slot word: handled in code. No LLM.
 //   5. The local reader understands the message: its result. No LLM.
 //   6. Anything else: mask, ask the LLM, and merge its answer into the local result.
@@ -10,10 +10,10 @@
 import type { LlmAnswer, LlmCall } from '../llm/client.ts';
 import type { PromptFacts } from '../llm/prompt.v1.ts';
 import { type Slot, slotFromTime } from '../rules/dates.ts';
-import { detectAddress, type ParsedAddress } from './address.ts';
+import { mayHoldAddress, type ParsedAddress } from './address.ts';
 import { withoutBotQuestion } from './bot-question.ts';
 import { onlyKnownWords, readLocal } from './local.ts';
-import { maskText, type MaskedText } from './mask.ts';
+import { isIntroduction, maskText, type MaskedText } from './mask.ts';
 import { checkStop, type StopResult } from './stop.ts';
 import * as W from './words.ts';
 
@@ -185,7 +185,7 @@ function nothingElse(masked: MaskedText): Omit<Read, 'rest'> {
 
 // `masked` is all that may leave our server.
 async function readRest(normal: string, masked: MaskedText, ctx: ReadContext, llm: LlmReader | null): Promise<Omit<Read, 'rest'>> {
-  const detected = detectAddress(normal);
+  const detected = mayHoldAddress(normal);
   const localResult = () => readLocal(normal, { pendingField: ctx.pendingField, addressChat: ctx.addressChat });
   const local = (hasAddress: boolean, leak = false, llmCall: LlmCall | null = null, result = localResult()): Omit<Read, 'rest'> => ({
     route: 'local', stop: 'none', hasAddress, possibleAddressLeak: leak, masked, llmCall, result,
@@ -207,7 +207,7 @@ async function readRest(normal: string, masked: MaskedText, ctx: ReadContext, ll
   }
 
   const mine = localResult();
-  if (!llm || localEnough(mine, normal)) return local(false, false, null, mine);
+  if (!llm || isIntroduction(masked) || localEnough(mine, normal)) return local(false, false, null, mine);
 
   const { result, call } = await llm(masked, ctx);
   if (result?.addressPresent) return local(true, true, call);

@@ -13,6 +13,11 @@ describe('maskText', () => {
     expect(out).not.toMatch(/9876543210|98765 43210|a\.b@x\.com|560034|12345/);
   });
 
+  it('removes them in Hindi, Tamil and full-width digits too', () => {
+    for (const phone of ['९८७६५४३२१०', '௯௮௭௬௫௪௩௨௧௦', '９８７６５４３２１０']) expect(maskText(`call ${phone}`)).toBe('call [PHONE]');
+    expect(maskText('पिन ५६००३४')).toBe('पिन [NUM]');
+  });
+
   it('keeps short numbers', () => {
     expect(maskText('HTTP 503 after 3 tries')).toBe('HTTP 503 after 3 tries');
   });

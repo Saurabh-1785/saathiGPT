@@ -66,6 +66,7 @@ describe('earlier messages', () => {
       { sender: 'agent', template_key: 'confirm.address', body_masked: 'Flat 4, MG Road, Pune 411001. Correct?', has_address: true },
       { sender: 'human', template_key: null, body_masked: 'Hello, this is Asha from Dellivery', has_address: false },
       { sender: 'customer', template_key: null, body_masked: 'kal <b>shaam</b>', has_address: false },
+      { sender: 'customer', template_key: null, body_masked: 'मैं [NAME_2] बोल रही हूँ, कल', has_address: false },
     ]);
     expect(lines).toEqual([
       { from: 'us', text: '[open.not_reachable]' },
@@ -73,6 +74,7 @@ describe('earlier messages', () => {
       { from: 'us', text: '[confirm.address]' },
       { from: 'us', text: '[message from our team]' },
       { from: 'customer', text: 'kal bshaam/b' },
+      { from: 'customer', text: '[INTRODUCTION]' },
     ]);
   });
 });

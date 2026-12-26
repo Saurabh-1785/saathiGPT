@@ -209,6 +209,89 @@ describe('S1 and S10: no personal data in an LLM request or a log', () => {
   });
 });
 
+// Independent review, 26 December.
+describe('numbers in other digits, introductions and place words', () => {
+  const messageIn = (body: string) => JSON.parse(body).messages[1].content.split('<customer_message>\n')[1].split('\n</customer_message>')[0];
+
+  it.each([
+    ['0-9', '9812345678'], ['Hindi', '९८१२३४५६७८'], ['Tamil', '௯௮௧௨௩௪௫௬௭௮'], ['full-width', '９８１２３４５６７８'], ['Bengali', '৯৮১২৩৪৫৬৭৮'], ['Telugu', '౯౮౧౨౩౪౫౬౭౮'], ['Urdu', '۹۸۱۲۳۴۵۶۷۸'],
+    ['keycap emoji', [...'9812345678'].map((d) => `${d}\ufe0f\u20e3`).join('')],
+  ])('a phone number in %s digits reaches Sarvam only as [PHONE_1], now and as history', async (_script, phone) => {
+    const { bodies, llm } = capture();
+    const w = await makeWorld({ llm });
+    try {
+      const chat = await w.chat({ name: NAME, phone: PHONE }, 55_000);
+      await chat.say(`ask my wife on ${phone} once the kids are back`);
+      await chat.say('or whenever the kids are back');
+      expect(bodies).toHaveLength(2);
+      expect(messageIn(bodies[0]!)).toBe('ask my wife on [PHONE_1] once the kids are back');
+      expect(bodies[1]).toContain('customer: ask my wife on [PHONE_1] once the kids are back');
+      expect(leaks(bodies, [phone, '9812345678', '98123'])).toEqual([]);
+    } finally {
+      await w.end();
+    }
+  });
+
+  it.each([
+    ['my name is Rakesh Gupta, once the kids are back', ['Rakesh', 'Gupta']], ['this is Rakesh Gupta speaking, once the kids are back', ['Rakesh', 'Gupta']],
+    ['main Rakesh Gupta bol raha hoon, bachche aane do', ['Rakesh', 'Gupta']], ['मेरा नाम राकेश गुप्ता है, बच्चे आ जाएँ', ['राकेश', 'गुप्ता']],
+    ['मैं काव्या रामनाथन बोल रही हूँ, बच्चे आ जाएँ', ['काव्या', 'रामनाथन']], ['என் பெயர் காவ்யா ராமநாதன், பசங்க வரட்டும்', ['காவ்யா', 'ராமநாதன்']],
+    ['நான் காவ்யா ராமநாதன் பேசுகிறேன், பசங்க வரட்டும்', ['காவ்யா', 'ராமநாதன்']],
+  ])('somebody says who they are: no request to Sarvam, and nothing of it in the next one: %s', async (text, names) => {
+    const { bodies, llm } = capture();
+    const w = await makeWorld({ llm });
+    try {
+      const chat = await w.chat({ name: NAME, phone: PHONE }, 55_000);
+      await chat.say(text);
+      expect(bodies).toEqual([]);
+      await chat.say('or whenever the kids are back');
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0]).toContain('customer: [INTRODUCTION]');
+      expect(leaks(bodies, [...names, NAME])).toEqual([]);
+      const [saved] = await w.db<{ body: string; body_masked: string; has_address: boolean }>`
+        select body, body_masked, has_address from messages where sender = 'customer' order by seq limit 1`;
+      expect(saved!.body).toBe(text);
+      for (const n of names) expect(saved!.body_masked).not.toContain(n);
+      expect(saved!.has_address).toBe(false);
+    } finally {
+      await w.end();
+    }
+  });
+
+  it.each([
+    ['ग्राम रामपुर पोस्ट बेलवा जिला गोरखपुर', 'रामपुर'], ['दूसरी मंज़िल, शांति अपार्टमेंट, गांधी चौक', 'शांति'], ['மூன்றாவது மாடி, சாந்தி அபார்ட்மெண்ட், காந்தி ரோடு', 'சாந்தி'],
+    ['கிராமம் கீழப்பட்டி, மதுரை மாவட்டம்', 'கீழப்பட்டி'], ['gaon Rampur post Belwa zila Gorakhpur', 'Rampur'],
+  ])('a place in words the parser does not use: no request to Sarvam, and nothing of it in the next one: %s', async (text, part) => {
+    const { bodies, llm } = capture();
+    const w = await makeWorld({ llm });
+    try {
+      const chat = await w.chat({ name: NAME, phone: PHONE }, 55_000);
+      await chat.say(text);
+      expect(bodies).toEqual([]);
+      await chat.say('or whenever the kids are back');
+      expect(bodies[0]).toContain('customer: [ADDRESS MESSAGE]');
+      expect(leaks(bodies, [part])).toEqual([]);
+    } finally {
+      await w.end();
+    }
+  });
+
+  it('"I am in the village, send it after 3 days" asks for the time only, and books only the delivery', async () => {
+    const w = await makeWorld();
+    try {
+      const chat = await w.chat({ language: 'hi', city: 'Patna' });
+      await chat.say('मैं गाँव में हूँ, 3 दिन बाद भेजना');
+      expect(await chat.conv()).toMatchObject({ state: 'collecting', pending_field: 'slot' });
+      await chat.say('सुबह');
+      await chat.say('हाँ');
+      expect(chat.tms().next_attempt).toEqual({ date: '2026-12-26', slot: 'morning' });
+      expect(w.fake.writesTo('address')).toHaveLength(0);
+    } finally {
+      await w.end();
+    }
+  });
+});
+
 describe('7.9 each LLM call is saved in llm_calls', () => {
   it('with the conversation, the message, tokens and cost, and no text', async () => {
     const { llm } = capture();

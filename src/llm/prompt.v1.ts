@@ -3,7 +3,7 @@
 // Nothing here sees raw customer text: the message is MaskedText and earlier lines come masked.
 import { daysBetween, istDate, now, weekday } from '../clock.ts';
 import type { Action } from '../db/queries.ts';
-import type { MaskedText } from '../read/mask.ts';
+import { isIntroduction, type MaskedText } from '../read/mask.ts';
 
 export const PROMPT_VERSION = 'v1';
 
@@ -130,11 +130,12 @@ export type MessageRow = { sender: string; template_key: string | null; body_mas
 
 // Our own messages are sent as their template key, never as text: the texts hold the
 // customer's name, city, pincode and address read-back. A customer message with an
-// address is never sent, not even masked.
+// address, or one that says who they are, is never sent, not even masked.
 export function historyLines(rows: MessageRow[]): HistoryLine[] {
   return rows.map((m) => {
     if (m.sender !== 'customer') return { from: 'us', text: `[${m.template_key ?? 'message from our team'}]` };
-    return { from: 'customer', text: m.has_address ? '[ADDRESS MESSAGE]' : noTags(m.body_masked) };
+    if (m.has_address) return { from: 'customer', text: '[ADDRESS MESSAGE]' };
+    return { from: 'customer', text: isIntroduction(m.body_masked) ? '[INTRODUCTION]' : noTags(m.body_masked) };
   });
 }
 

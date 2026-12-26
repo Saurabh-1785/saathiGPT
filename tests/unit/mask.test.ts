@@ -1,6 +1,7 @@
 // Section 7.5: what is masked before an LLM call. Every table row.
 import { describe, expect, it } from 'vitest';
-import { maskText } from '../../src/read/mask.ts';
+import { asciiDigits } from '../../src/read/digits.ts';
+import { isIntroduction, maskPhones, maskText } from '../../src/read/mask.ts';
 
 const mask = (t: string, names: string[] = []) => String(maskText(t, names));
 
@@ -55,5 +56,80 @@ describe('7.5 masker', () => {
   it('a number in the name of a demo customer does not hide the same number in a message', () => {
     expect(mask('kal 10 baje aana', ['Test Customer 10'])).toBe('kal 10 baje aana');
     expect(mask('Test Customer 10 here, Customer again', ['Test Customer 10'])).toBe('[NAME_1] here, [NAME_1] again');
+  });
+});
+
+// The same number in the digits of each script (independent review, 26 December).
+const PHONES: [string, string][] = [
+  ['Hindi', '९८१२३४५६७८'], ['Tamil', '௯௮௧௨௩௪௫௬௭௮'], ['full-width', '９８１２３４５６７８'], ['Bengali', '৯৮১২৩৪৫৬৭৮'], ['Gujarati', '૯૮૧૨૩૪૫૬૭૮'],
+  ['Punjabi', '੯੮੧੨੩੪੫੬੭੮'], ['Telugu', '౯౮౧౨౩౪౫౬౭౮'], ['Kannada', '೯೮೧೨೩೪೫೬೭೮'], ['Malayalam', '൯൮൧൨൩൪൫൬൭൮'], ['Odia', '୯୮୧୨୩୪୫୬୭୮'],
+  ['Urdu', '۹۸۱۲۳۴۵۶۷۸'], ['Arabic', '٩٨١٢٣٤٥٦٧٨'], ['mathematical bold', '𝟗𝟖𝟏𝟐𝟑𝟒𝟓𝟔𝟕𝟖'], ['superscript', '⁹⁸¹²³⁴⁵⁶⁷⁸'], ['circled', '⑨⑧①②③④⑤⑥⑦⑧'],
+  ['keycap emoji', '9️⃣8️⃣1️⃣2️⃣3️⃣4️⃣5️⃣6️⃣7️⃣8️⃣'], ['zero-width spaces between the digits', [...'9812345678'].join('\u200b')],
+];
+
+describe('digits of every script become 0-9 before anything is masked', () => {
+  it.each(PHONES)('a phone number in %s digits', (_script, phone) => {
+    expect(mask(`call ${phone} please`)).toBe('call [PHONE_1] please');
+    expect(maskPhones(`call ${phone} please`)).toBe('call 98******78 please');
+  });
+
+  it('with a country code, a space and mixed digits', () => {
+    expect(mask('+९१ ९८१२३ ४५६७८')).toBe('[PHONE_1]');
+    expect(mask('98१२३45६७८')).toBe('[PHONE_1]');
+    expect(maskPhones('+९१ ९८१२३ ४५६७८')).toBe('98******78');
+  });
+
+  it('an OTP too, and a short number stays', () => {
+    expect(mask('OTP ४८२९, कल ६ बजे')).toBe('OTP [NUMBER_1], कल 6 बजे');
+  });
+
+  it('every numbering system this Node knows', () => {
+    const systems = Intl.supportedValuesOf('numberingSystem').map((nu) => new Intl.NumberFormat('en', { numberingSystem: nu, useGrouping: false }));
+    const texts = systems.map((f) => f.format(9812345670)).filter((t) => /^\p{Nd}{10}$/u.test(t));
+    expect(texts.length).toBeGreaterThan(40);
+    for (const t of texts) expect(asciiDigits(t), t).toBe('9812345670');
+  });
+});
+
+describe('introductions: the whole name is masked', () => {
+  it.each([
+    ['my name is Rakesh Gupta and the guy was rude', 'my name is [NAME_2] and the guy was rude'],
+    ['My name is rakesh kumar gupta. Come tomorrow', 'My name is [NAME_2]. Come tomorrow'],
+    ['my name is R. Kumar', 'my name is [NAME_2]'],
+    ['this is Rakesh Gupta speaking, her husband', 'this is [NAME_2] speaking, her husband'],
+    ['this is rakesh speaking', 'this is [NAME_2] speaking'],
+    ['This is Rakesh Gupta, her husband', 'This is [NAME_2], her husband'],
+    ['I am Rakesh Gupta, call later', 'I am [NAME_2], call later'],
+    ['mera naam Rakesh Gupta hai', 'mera naam [NAME_2] hai'],
+    ['main Rakesh Gupta bol raha hoon', 'main [NAME_2] bol raha hoon'],
+    ['Rakesh Gupta bol raha hu uska husband', '[NAME_2] bol raha hu uska husband'],
+    ['मेरा नाम राकेश गुप्ता है', 'मेरा नाम [NAME_2] है'],
+    ['मैं प्रिया शर्मा बोल रही हूँ, लड़का बदतमीज़ था', 'मैं [NAME_2] बोल रही हूँ, लड़का बदतमीज़ था'],
+    ['मैं राकेश बोल रहा हूँ', 'मैं [NAME_2] बोल रहा हूँ'],
+    ['राकेश गुप्ता बोल रहा हूं', '[NAME_2] बोल रहा हूं'],
+    ['என் பெயர் ராகேஷ் குப்தா, அந்த பையன் மோசம்', 'என் பெயர் [NAME_2], அந்த பையன் மோசம்'],
+    ['நான் பிரியா சர்மா பேசுகிறேன்', 'நான் [NAME_2] பேசுகிறேன்'],
+    ['நான் ராகேஷ் பேசுறேன்', 'நான் [NAME_2] பேசுறேன்'],
+    ['naan Rakesh pesuren', 'naan [NAME_2] pesuren'],
+  ])('%j', (text, masked) => {
+    expect(mask(text)).toBe(masked);
+    expect(isIntroduction(mask(text))).toBe(true);
+  });
+
+  it("the customer's own first name with another last name is masked whole", () => {
+    expect(mask('my name is Kavya Gupta', ['Kavya Sharma'])).toBe('my name is [NAME_2]');
+  });
+
+  it("an introduction with only the customer's own name is still one", () => {
+    expect(isIntroduction(mask('main Kavya Sharma bol rahi hoon', ['Kavya Sharma']))).toBe(true);
+    expect(isIntroduction(mask('मेरा नाम Kavya है', ['Kavya Sharma']))).toBe(true);
+  });
+
+  it.each([
+    'I am not home today', 'my name is wrong on the parcel', 'my name is not on it', 'main kal ghar pe hoon', 'this is the wrong day', 'who is speaking',
+    'kal shaam bhej do', 'मैं कल घर पर हूँ', 'मेरा नाम गलत है', 'நான் நாளை வீட்டில் இருப்பேன்', 'கொஞ்சம் பேசணும்', 'koi bol raha tha kal aayega', '[NAME_1] here, call [PHONE_1]', 'Hi [NAME_1], this is Dellivery about your order',
+  ])('not an introduction: %j', (text) => {
+    expect(isIntroduction(mask(text))).toBe(false);
+    expect(mask(text)).toBe(text);
   });
 });

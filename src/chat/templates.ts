@@ -14,8 +14,9 @@ export type TemplateKey = keyof typeof TEXT;
 export type Tone = 'friendly' | 'formal';
 export type Vars = Record<string, string>;
 
-// Values that come from the shipment or the customer, not from us (section 8.6).
-const FILLED = new Set(['name', 'brand', 'item', 'line1', 'landmark', 'city']);
+// Values that come from the shipment, not from us (section 8.6). The house line and the landmark are cleaned
+// before they enter the draft (proposals.ts) and shown exactly as they will be written.
+const FILLED = new Set(['name', 'brand', 'item', 'city']);
 
 export function placeholders(text: string): string[] {
   return [...new Set([...text.matchAll(/\{([a-z0-9_]+)\}/g)].map((m) => m[1]!))].sort();

@@ -1,6 +1,7 @@
 // Sections 7.3 and 7.4: the address detector and the local parser.
 import { describe, expect, it } from 'vitest';
-import { detectAddress, parseAddress } from '../../src/read/address.ts';
+import { detectAddress, isNewAddress, mayHoldAddress, parseAddress } from '../../src/read/address.ts';
+import { readLocal } from '../../src/read/local.ts';
 
 describe('7.3 detector: any one signal means "address found"', () => {
   it.each([
@@ -163,5 +164,39 @@ describe('7.4 step 3: any opening phrase that ends in address, pata, पता o
 
   it('keeps a line that only mentions the word later', () => {
     expect(parseAddress('Flat 9, Address Towers, MG Road, 560001').line1).toBe('Flat 9, Address Towers, MG Road');
+  });
+});
+
+describe('place words that only keep a message from the LLM (independent review, 26 December)', () => {
+  it.each([
+    'ग्राम रामपुर पोस्ट बेलवा जिला गोरखपुर', 'गाँव में', 'गांव रामपुर', 'पोस्ट ऑफिस वाली', 'ज़िला सीवान', 'तहसील सदर', 'थाना सदर', 'दूसरी मंज़िल', 'तीसरी मंजिल', 'शांति अपार्टमेंट', 'गांधी चौक', 'चौराहे पर',
+    'लाल बिल्डिंग', 'ब्लॉक सी', 'प्लॉट वाला', 'पतली लेन', 'सब्ज़ी मार्केट', 'बड़ा बाज़ार', 'मेन रोड', 'सड़क किनारे', 'शास्त्री मोहल्ले में',
+    'மூன்றாவது மாடி', 'மாடியில் இருக்கோம்', 'சாந்தி அபார்ட்மெண்ட்', 'காந்தி ரோடு', 'மெயின் ரோட்டில்', 'கிராமம் கீழப்பட்டி', 'கிராமத்தில்', 'மதுரை மாவட்டம்', 'தாலுகா மேலூர்', 'தபால் மேலூர்', 'பெரிய கட்டிடம்', 'பிளாக் சி', 'பிளாட் வாங்கினோம்',
+    'சின்ன சந்து', 'மார்க்கெட்ல', 'கீழ வீதி',
+    'gaon Rampur post Belwa zila Gorakhpur', 'village Rampur', 'jila Siwan', 'district Madurai', 'tehsil Sadar', 'teesri manzil', 'Gandhi chauk', 'sabzi mandi', 'main sadak', 'gramam Melur', 'moonavathu maadi', 'Melur taluk',
+  ])('kept from the LLM: %j', (text) => expect(mayHoldAddress(text)).toBe(true));
+
+  it.each([
+    'kal post lunch', 'postpone kar do', 'पोस्टपोन कर दो', 'इंस्टाग्राम पर देखा', 'instagram pe dekha', '500 gram ka packet', 'ले लेना', 'पैसे का लेन-देन', 'मैं ले लूँगा', 'என் மனைவி வாங்குவாள்', 'இணையதளம் வேலை செய்யவில்லை', 'ஆன்லைன்ல கட்டிடலாமா?', 'பணம் கட்டிட்டேன்',
+    'kal shaam bhej do', 'Haan sahi hai', 'हाँ, सही है', 'ஆம், சரி',
+  ])('not a place: %j', (text) => expect(mayHoldAddress(text)).toBe(false));
+
+  it('what detectAddress finds is kept from the LLM too', () => {
+    for (const t of ['400021', 'Flat 9 is mine', 'मकान नंबर चौदह', 'near the temple']) expect(mayHoldAddress(t)).toBe(true);
+  });
+
+  it.each([
+    ['मैं गाँव में हूँ, 3 दिन बाद भेजना', 3], ['main gaon mein hoon, 3 din baad bhejna', 3], ['नीचे मार्केट में हूँ, कल भेजना', 1], ['நான் கிராமத்தில் இருக்கிறேன், நாளை அனுப்புங்கள்', 1],
+  ])('is no new address, and the day is read: %j', (text, offsetDays) => {
+    expect(isNewAddress(text)).toBe(false);
+    expect(detectAddress(text)).toBe(/market/i.test(text));
+    const r = readLocal(text, {});
+    expect(r.address).toBeUndefined();
+    expect(r.intents).toEqual(['reschedule']);
+    expect(r.day).toMatchObject({ type: 'offset', offsetDays });
+  });
+
+  it('"पता नहीं" (I do not know) beside a place word stays what it was: no address', () => {
+    expect(readLocal('गाँव में हूँ, पता नहीं कब आऊँगा', {}).intents).not.toContain('fix_address');
   });
 });

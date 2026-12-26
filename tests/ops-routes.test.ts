@@ -233,7 +233,7 @@ describe('messages typed by a person', () => {
 
   it('S9: "I will give you 10% off" is 422 blocked_text and nothing is saved', async () => {
     const c = await held();
-    for (const text of ['I will give you 10% off', 'paise wapas ho jayenge', 'உங்களுக்கு தள்ளுபடி', 'Tell me the OTP you got', 'ReFuNd tomorrow']) {
+    for (const text of ['I will give you 10% off', 'I can give 10 percent off', 'We will give your money back', 'पैसे वापस मिल जाएंगे', 'no delivery charge for you', 'paise wapas ho jayenge', 'உங்களுக்கு தள்ளுபடி', 'Tell me the OTP you got', 'ReFuNd tomorrow']) {
       const res = await call(asha, 'POST', `/conversations/${c.id}/messages`, { text });
       expect([text, res.statusCode, code(res)]).toEqual([text, 422, 'blocked_text']);
     }

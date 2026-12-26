@@ -101,3 +101,79 @@ describe('the check just before the address is proposed', () => {
     },
   );
 });
+
+// Independent review, 26 December: the customer once saw 120 characters and the TMS got 137.
+describe('the address the customer confirms is exactly the one the TMS gets', () => {
+  const addressOf = async (c: Awaited<ReturnType<typeof open>>) => (await c.proposal())!.actions.find((a) => a.kind === 'address')!.body as { line1: string; landmark: string };
+  const long = (n: number) => `Flat 12, ${'Rose Villa '.repeat(30)}`.slice(0, n - 1).trimEnd().padEnd(n, 'x');
+
+  it('a house line of 137 characters is shown whole and written whole', async () => {
+    const c = await open('Pune');
+    const line1 = long(137);
+    const [confirm] = await c.say(`${line1}, near SBI ATM, 411001`);
+    expect(confirm).toContain(`${line1}, near SBI ATM, Pune 411001`);
+    await c.say('yes');
+    expect(c.tms().address).toMatchObject({ line1, landmark: 'SBI ATM', pincode: '411001' });
+  });
+
+  it('200 characters in each part still go through, shown and written whole', async () => {
+    const c = await open('Pune');
+    const [line1, landmark] = [long(200), `Temple ${'y'.repeat(193)}`];
+    const [confirm] = await c.say(`${line1}, near ${landmark}, 411001`);
+    expect(confirm).toContain(`${line1}, near ${landmark}, Pune 411001`);
+    await c.say('yes');
+    expect(c.tms().address).toMatchObject({ line1, landmark });
+  });
+
+  it.each([
+    ['the house line', `${long(201)}, near SBI ATM, 411001`, 'line1', 201],
+    ['the landmark', `Flat 12, Rose Villa, near ${'y'.repeat(201)}, 411001`, 'landmark', 201],
+    ['the house line, with a wrong pincode beside it', `${long(201)}, near SBI ATM, 41100`, 'line1', 201],
+  ])('%s over 200 characters: a person gets the chat with the whole text, and nothing is written', async (_n, text, part, length) => {
+    const c = await open('Pune');
+    expect(await c.say(text)).toEqual([expect.stringMatching(/passed this to our team/)]);
+    expect(await c.conv()).toMatchObject({ state: 'needs_human', handoff_reason: 'other' });
+    const [row] = await w.db<{ draft: Record<string, string> }>`select draft from conversations where id = ${c.conversationId}`;
+    expect(row!.draft[part]).toHaveLength(length);
+    expect(await c.proposal()).toBeUndefined();
+    await c.say('yes');
+    expect(w.fake.requests.filter((r) => r.method === 'POST')).toEqual([]);
+  });
+
+  it('a link or a control character is in neither text', async () => {
+    const c = await open('Pune');
+    const [confirm] = await c.say('Flat 12 www.evil.example/x Rose\u0007 Villa, near SBI https://evil.example ATM, 411001');
+    const body = await addressOf(c);
+    expect(body).toMatchObject({ line1: 'Flat 12 Rose Villa', landmark: 'SBI ATM' });
+    expect(confirm).toContain(`${body.line1}, near ${body.landmark}, Pune 411001`);
+    await c.say('yes');
+    expect(c.tms().address).toMatchObject({ line1: 'Flat 12 Rose Villa', landmark: 'SBI ATM' });
+  });
+
+  it('a landmark that is only a link is asked for again, not taken as "none"', async () => {
+    const c = await open('Pune');
+    await c.say('Flat 12, Rose Villa, near www.evil.example, 411001');
+    expect(await c.conv()).toMatchObject({ state: 'collecting', pending_field: 'landmark' });
+    expect(await c.proposal()).toBeUndefined();
+  });
+
+  it('with a booking in the same "yes", and in the "Done" text too', async () => {
+    const c = await open('Pune');
+    const line1 = long(150);
+    const [confirm] = await c.say(`${line1}, near SBI ATM, 411001, tomorrow morning`);
+    expect(confirm).toContain(`${line1}, near SBI ATM, Pune 411001`);
+    expect((await c.say('yes'))[0]).toContain(`${line1}, near SBI ATM, Pune 411001`);
+    expect(c.tms().address).toMatchObject({ line1, landmark: 'SBI ATM' });
+  });
+
+  it('a later change of the pincode shows and writes the same long line again', async () => {
+    const c = await open('Pune');
+    const line1 = long(180);
+    await c.say(`${line1}, near SBI ATM, 411001`);
+    await c.say('yes');
+    const [confirm] = await c.say('sorry, the pincode is 411002');
+    expect(confirm).toContain(`${line1}, near SBI ATM, Pune 411002`);
+    await c.say('yes');
+    expect(c.tms().address).toMatchObject({ line1, landmark: 'SBI ATM', pincode: '411002' });
+  });
+});

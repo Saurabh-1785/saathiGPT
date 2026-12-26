@@ -1,6 +1,7 @@
 // The only logger. It writes a fixed list of fields and nothing else (section 11.2).
 // Request and response bodies, phones, names and addresses never reach it.
 import pino from 'pino';
+import { asciiDigits } from './read/digits.ts';
 
 export type LogFields = {
   req_id?: string;
@@ -31,7 +32,7 @@ const PHONE = /(\+?91[\s-]?)?\b\d{5}[\s-]?\d{5}\b/g;
 const LONG_NUMBER = /\d{5,}/g;
 
 export function maskText(text: string): string {
-  return text.replace(EMAIL, '[EMAIL]').replace(PHONE, '[PHONE]').replace(LONG_NUMBER, '[NUM]');
+  return asciiDigits(text).replace(EMAIL, '[EMAIL]').replace(PHONE, '[PHONE]').replace(LONG_NUMBER, '[NUM]');
 }
 
 function errorText(error: unknown): string {

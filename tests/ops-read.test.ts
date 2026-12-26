@@ -194,6 +194,18 @@ describe('GET /conversations', () => {
     expect((await list()).conversations[0].last_message).toMatchObject({ from: 'team', by: 'Asha', text: 'Hello' });
   });
 
+  it.each([['Hindi', '९८१२३४५६७८'], ['Tamil', '௯௮௧௨௩௪௫௬௭௮'], ['full-width', '９８１２３４５６７８'], ['Bengali', '৯৮১২৩৪৫৬৭৮'], ['Urdu', '۹۸۱۲۳۴۵۶۷۸']])(
+    'a phone number in %s digits is masked in the list, the chat and the timeline', async (_script, phone) => {
+      const c = await chat();
+      await c.say(`Call ${phone} please`);
+      const texts = JSON.stringify([
+        (await list()).conversations, (await get(`/conversations/${c.id}`)).body.messages, (await get(`/shipments/${c.shipmentId}/timeline`)).body.events,
+      ]);
+      expect(texts).not.toContain(phone);
+      expect(texts).not.toContain('9812345678');
+      expect(texts.match(/Call 98\*{6}78 please/g)!.length).toBeGreaterThanOrEqual(2);
+    });
+
   it('longest waiting first; a chat where the team answered last waits for nobody and comes after', async () => {
     const [a, b, c, d] = [await chat(), await chat(), await chat(), await chat()];
     for (const x of [a, b, c]) await x.say('I want to talk to a person');

@@ -5,6 +5,7 @@ import type { ReadResult } from '../read/reader.ts';
 import { addressDoubts } from '../read/clauses.ts';
 import { allowsAction, type Action as BrandAction } from '../rules/brand.ts';
 import { askedDate, isSlotOpen, nextOpenAfter, planBooking, type Plan, slotFromTime, type Slot, type SlotCloses, validDays } from '../rules/dates.ts';
+import { cleanAddressText } from '../rules/outgoing.ts';
 import { checkPincode, missingAddressParts, pinFailureAction } from '../rules/pincode.ts';
 import { formatDay, type Lang, partsText, render, renderLine, slotName, type TemplateKey, type Tone, type Vars } from './templates.ts';
 
@@ -31,6 +32,8 @@ export type Step =
 // The reasons the TMS gets (section 8.9). The console offers the same three.
 export const RTO_REASON = { not_ordered: 'Customer says not ordered', does_not_want: 'Customer does not want it', other: 'Customer refused, other reason' };
 const NOTE = 'Booked by customer on chat';
+// A house line or landmark longer than this goes to a person. It is never cut.
+const MAX_ADDRESS_PART = 200;
 
 function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
@@ -65,6 +68,7 @@ export function mergeRead(draft: Draft, r: ReadResult, at: Date, closes: SlotClo
     if (a.pincode) d.pincode = a.pincode;
     if (a.unsure) d.unsure_words = [...new Set([...(d.unsure_words ?? []), ...a.unsure])];
   }
+  cleanAddress(d);
 
   dropRejected(d, r, at);
   const slot = slotFromTime({ slot: r.slot, hourFrom: r.hourFrom, hourTo: r.hourTo });
@@ -79,6 +83,17 @@ export function mergeRead(draft: Draft, r: ReadResult, at: Date, closes: SlotClo
   }
   d.goals = ORDER.filter((g) => goals.has(g)).concat(goals.has('rto') ? ['rto'] : []);
   return { draft: d, ...(a?.badPincode ? { badPincode: a.badPincode } : {}) };
+}
+
+// Also the parts that came from the TMS. A part that was only a link is asked for again: an empty landmark
+// would mean that there is none.
+function cleanAddress(d: Draft): void {
+  for (const part of ['line1', 'landmark'] as const) {
+    if (!d[part]) continue;
+    const text = cleanAddressText(d[part]);
+    if (text) d[part] = text;
+    else delete d[part];
+  }
 }
 
 // "raat ko mat aana" takes back an evening that is already in the draft, such as the one just offered.
@@ -199,6 +214,8 @@ export async function nextStep(d: Draft, ctx: StepContext, badPincode?: string):
     const action: Action = { kind: 'rto', body: { reason: RTO_REASON[d.rto_reason ?? 'other'] } };
     return { kind: 'confirm', key: 'confirm.rto', text: render('confirm.rto', ctx.lang), actions: [action] };
   }
+
+  if (goals.includes('address') && [d.line1, d.landmark].some((part) => (part?.length ?? 0) > MAX_ADDRESS_PART)) return { kind: 'handoff', reason: 'other' };
 
   if (badPincode) {
     return { kind: 'ask', key: 'pin.wrong_length', text: render('pin.wrong_length', ctx.lang, { pincode: badPincode }), pending: 'pincode' };

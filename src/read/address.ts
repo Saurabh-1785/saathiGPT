@@ -64,6 +64,25 @@ export function detectAddress(text: string): boolean {
   return [HOUSE, NEAR, PIN_WORD, UNIT, CITY, PLACE, SEND_ELSEWHERE].some((r) => r.test(s)) || pincodeLike(s).length > 0;
 }
 
+// Words for a village, post office, district, floor, building, lane, market or road that the parser does not
+// use. They only keep a message from the LLM: "I am in the village, send it after 3 days" is no new address,
+// so detectAddress() and isNewAddress() do not know them.
+const PLACE_ROMAN = 'village|vill|gaon|gaanv|gaav|gao?nv|(?<!\\d\\s?)gra+m|gra+ma?m|post(?! ?(?:lunch|dinner|noon))|dak ?ghar|dist|distt|district|zil+a|jil+a|zile|jile|' +
+  'tehsil|tahsil|tehseel|taluka?|thaluka|mandal|thana|panchayat|kasba|basti|tola|maava?ttam|mavattam|manzil|manjil|maadi|apartment|flat|building|imarat|kattidam|block|plot|' +
+  'chowk|chauk|chawk|chauraha|choraha|chowraha|mohalla|muhalla|galli|lane|gali|sandhu|sadak|road|street|veedhi|veethi|market|mandi|sandhai|santhai|bhavan|bhawan|niwas|nivas';
+const PLACE_HINDI = 'ग्राम|गाँव|गांव|गाव|पोस्ट|डाकघर|डाकखाना|डाकखाने|ज़िला|जिला|ज़िले|जिले|जनपद|तहसील|थाना|थाने|पंचायत|कस्बा|कस्बे|टोला|बस्ती|मंज़िल|मंजिल|मंज़िले|माले|फ्लोर|अपार्टमेंट|अपार्टमेन्ट|' +
+  'बिल्डिंग|इमारत|भवन|निवास|टावर|सोसाइटी|सोसायटी|ब्लॉक|ब्लाक|प्लॉट|प्लाट|चौक|चौराहा|चौराहे|मुहल्ला|मुहल्ले|मोहल्ले|वार्ड|लेन(?!\\s?-?\\s?देन)|गलियों|सड़क|मार्केट|बाज़ार|बाजार|मंडी|विहार';
+// Tamil words take endings ("கிராமத்தில்", "ரோட்டில்"), so only the beginning has to match.
+const PLACE_TAMIL = 'கிராம|ஊராட்சி|பஞ்சாயத்து|தபால்|அஞ்சல்|மாவட்ட|தாலுகா|தாலுக்கா|வட்டம்|மாடி|தளத்தில்|அபார்ட்மெ|அடுக்குமாடி|குடியிருப்பு|கட்டிடம்|கட்டிடத்|கட்டடம்|கட்டடத்|பில்டிங்|பிளாக்|ப்ளாக்|பிளாட்|பிளாட்|சவுக்|சௌக்|சந்து|சந்தில்|சந்துல|லேன்|' +
+  'மார்க்கெட்|மார்கெட்|சந்தை|பஜார்|கடைவீதி|வீதி|ரோடு|ரோட்';
+const ONLY_BLOCKS_LLM = [word(`${PLACE_ROMAN}|${PLACE_HINDI}`.normalize('NFC')), new RegExp(`(?<![\\p{L}\\p{M}])(?:${PLACE_TAMIL.normalize('NFC')})`, 'u')];
+
+// Whether a message may hold part of an address, so that no LLM may see it, now or as history.
+export function mayHoldAddress(text: string): boolean {
+  const s = normalize(text);
+  return detectAddress(s) || ONLY_BLOCKS_LLM.some((r) => r.test(s));
+}
+
 const ADDRESS_WORD = /\b(?:address|pata)\b|पता|முகவரி/iu;
 const HOUR_WORDS = /\b(?:after|before|at|by|till|from)\s+\d{1,2}\b|\d{1,2}\s*(?:am|pm|baje|bje|o'?clock)\b|\d{1,2}\s*(?:बजे|மணி\S*)/giu;
 
