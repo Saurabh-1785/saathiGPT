@@ -1,6 +1,49 @@
 # Architecture
 
-The full write-up comes on day 5. Until then this file records the decisions that changed.
+The app is one Node process and one Postgres database. It serves the customer chat, the console, the demo page and the test hooks. It calls two outside services: the TMS and, when switched on, Sarvam. The [README](../README.md#how-it-works) has the diagram.
+
+## The parts
+
+| Part | Job |
+| --- | --- |
+| `src/sync/` | Finds new NDRs by webhook and by a poll every 10 minutes, and saves each one once |
+| `src/chat/` | The conversation: states, proposals, the fixed texts and the reminder. `engine.ts` is the only file that changes the state of a chat. |
+| `src/read/` | Turns one message into facts: STOP, address, day, slot, yes or no |
+| `src/llm/` | Asks Sarvam to label a masked message that our own reader does not understand |
+| `src/rules/` | Dates, slots, pincodes, brand settings and forbidden promises |
+| `src/write/` | Sends each accepted change to the TMS. Nothing else calls the TMS write endpoints. |
+| `src/tms/` | All TMS calls: the limit per key, retries for reads, paging and the read-back |
+| `src/scheduler.ts` | One timer for reminders, hand-offs and retries |
+| `src/routes/`, `web/` | The API and the pages |
+
+## From a failed delivery to a booking
+
+1. The webhook gives only a hint. The app takes the parcel number from it and reads the NDR from the TMS. The poll finds what the webhook missed.
+2. A pilot brand's customer gets a first message that fits the failure reason. A customer who said STOP gets none.
+3. Each reply is read in a fixed order: STOP, then the address check, then our own rules, and Sarvam last. A message with an address never goes to Sarvam.
+4. The engine collects what is missing, checks dates and pincodes, and reads the result back.
+5. A "yes" saves the accepted proposal and one row in `tms_writes` in the same transaction.
+6. The write service sends the row. The customer hears "booked" after the TMS confirms.
+7. With no reply, the bot sends one reminder after 60 minutes. After 60 more minutes the chat goes to the desk. A brand can change both times.
+
+## Why a lost answer cannot book twice
+
+- The row id is the `Idempotency-Key`. Every retry sends the same key and the same body, and the TMS answers a repeated key with the first result. We checked this in the sandbox, also after 57 minutes.
+- The database allows one row per "yes" and one unclear change per parcel. A lock per parcel keeps two app copies from sending at the same time.
+- Within a request there are up to 5 tries, then a read-back. After that come 5 more tries in the background, over about 14 minutes, and a last read-back. Then a person decides.
+- An opt-out is the exception: it is repeated once an hour until the TMS confirms it, because a second one does no harm.
+
+## Safety
+
+- **Personal data.** The Sarvam client accepts only text from the masker, and the type checker enforces this. Phone numbers are stored encrypted. The logger writes a fixed list of fields.
+- **Promises.** Sarvam returns labels, never text for a customer. Bot texts come from `src/chat/templates.ts`. Texts typed by the desk are checked for promises of money.
+- **STOP.** `src/chat/send.ts` is the only place that saves an outgoing message. It checks the opt-out in the same transaction.
+
+## Staying inside the free plans
+
+Nothing asks the database on a timer. Open pages ask for a version number that is kept in memory, and `/health` does not use the database, so Neon can sleep. Sarvam has a limit of ₹10 a day. Above it, or when Sarvam fails, our own reader does the work.
+
+What the TMS really does is in [tms-findings.md](tms-findings.md). What to do when something breaks is in [runbook.md](runbook.md).
 
 ## Decisions changed
 
