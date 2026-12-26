@@ -8,6 +8,7 @@
 //   and no new automatic write is accepted while one is unknown or needs_human (policy.ts).
 // - The lease is renewed before every call; a copy that lost it does not send or save.
 // - When retries run out we read the shipment back. If it is still unclear, a person decides.
+//   Only an opt-out goes on: once an hour, with its key, until the TMS confirms it. Twice is harmless.
 // - In the background the scheduler retries the same row, with the same key, and claims it first,
 //   so two app copies never send it at the same time.
 import { now } from '../clock.ts';
@@ -53,6 +54,8 @@ export const DEFAULT_TIMING: Timing = {
 // First background retry after the request gave up (section 5.4). The scheduler does the rest.
 export const BACKGROUND_FIRST_WAIT_MS = 30_000;
 const BACKGROUND_TRIES = 5;
+// After those, an opt-out is tried this often (docs/architecture.md, 26 December).
+const OPT_OUT_EVERY_MS = 60 * 60_000;
 // A row in `sending` is checked this long after the call started, in case no result is ever saved.
 const SENDING_CHECK_MS = 30_000;
 // How long a background run may keep a claimed row before another copy may take it.
@@ -459,6 +462,14 @@ export function createWriteService(deps: {
           }
           if (res.reason === 'lease_lost') return current(id, optedOut);
           if (res.reason === 'deadline') break tries;
+          // An opt-out counts a refused connection as a try, so it follows the same waits and shows as a problem.
+          if (res.reason === 'refused' && w.kind === 'opt_out') {
+            unclear = true;
+            unclearThisRun = true;
+            lastProblem = res.reason;
+            await save({ status: 'unknown', lastError: res.reason });
+            continue;
+          }
           // 429 or refused: the TMS did not act on it, so this try does not count.
           attempts--;
           lastProblem = res.reason;
@@ -490,7 +501,10 @@ export function createWriteService(deps: {
       // The final read-back, straight after the last retry.
       await save({ status: 'unknown', backgroundTries: tries });
       const rb = await readBack();
-      return rb.match ? confirm(rb.shipment!, 'readback') : giveUp('retries_used_up');
+      if (rb.match) return confirm(rb.shipment!, 'readback');
+      if (w.kind !== 'opt_out') return giveUp('retries_used_up');
+      await save({ status: 'unknown', nextAttemptAt: new Date(now().getTime() + OPT_OUT_EVERY_MS) });
+      return current(id, optedOut);
     }
     if (now().getTime() <= (ctx.once ? ctx.deadlineAt : readbackBy)) {
       const rb = await readBack();

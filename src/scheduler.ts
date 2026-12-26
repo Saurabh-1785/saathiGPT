@@ -113,6 +113,7 @@ export function createScheduler(o: { db: Db; timers?: Timers; reloadAfterMs?: nu
   }
 
   async function load(): Promise<void> {
+    await q.reopenOptOuts(o.db, now());
     for (const t of await q.dueTimers(o.db)) put('timer', t.id, t.at, TIMERS);
     for (const w of await q.openWrites(o.db)) put('write', w.id, w.at ?? now(), w.tenant_id);
   }

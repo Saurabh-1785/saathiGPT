@@ -351,6 +351,113 @@ describe('after a restart (W1 to W3)', () => {
   });
 });
 
+describe('an opt-out is never given up', () => {
+  const HOUR = 60 * MIN;
+  const optOuts = () => w.fake.writesTo('opt-out');
+  const optOutRow = async () => (await w.db<{ id: string; status: string; confirmed_by: string | null; next_attempt_at: Date | null }>`
+    select id, status, confirmed_by, next_attempt_at from tms_writes where kind = 'opt_out'`)[0]!;
+  const problems = async () => (await q.problemWrites(w.db, { statuses: 'needs_human,unknown,rejected', limit: 50, offset: 0 })).map((p) => [p.kind, p.status]);
+
+  // Every call to the TMS fails until `ms` from now. Runs what falls due before that.
+  async function downFor(ms: number, app: Pick<typeof w, 'scheduler'> = w): Promise<void> {
+    const end = now().getTime() + ms;
+    for (let at = app.scheduler.next(); at !== null && at < end; at = app.scheduler.next()) {
+      jump(Math.max(0, at - now().getTime()));
+      await app.scheduler.runDue();
+    }
+    jump(end - now().getTime());
+  }
+
+  it('the TMS is down for 3 hours, then works: the opt-out arrives with its first key, and no booking is sent by itself', async () => {
+    const stopped = await confirming();
+    const other = await confirming();
+    w.fake.failBefore(9999);
+    expect(await stopped.say('yes')).toEqual([render('write.noted', 'en')]);
+    expect(await other.say('yes')).toEqual([render('write.noted', 'en')]);
+    expect(await stopped.say('STOP')).toEqual([render('stop.done', 'en')]);
+    const start = now().getTime();
+
+    await downFor(3 * HOUR);
+
+    // About 14 minutes of retries as for every write, then once an hour.
+    const late = optOuts().filter((r) => r.at - start > 20 * MIN);
+    expect(late).toHaveLength(2);
+    expect(Math.abs(late[1]!.at - late[0]!.at - HOUR)).toBeLessThan(MIN);
+    expect(await problems()).toEqual([['reattempt', 'needs_human'], ['reattempt', 'needs_human'], ['opt_out', 'unknown']]);
+    expect((await optOutRow()).next_attempt_at!.getTime() - now().getTime()).toBeLessThanOrEqual(HOUR);
+    const asked = reattempts().length;
+
+    w.fake.clearFaults();
+    await w.drain(2 * HOUR);
+
+    expect(stopped.tms().opted_out).toBe(true);
+    expect(await optOutRow()).toMatchObject({ status: 'confirmed', confirmed_by: 'retry' });
+    expect(new Set(optOuts().map((r) => r.idem))).toEqual(new Set([(await optOutRow()).id]));
+    expect(await problems()).toEqual([['reattempt', 'needs_human'], ['reattempt', 'needs_human']]);
+    expect(reattempts()).toHaveLength(asked);
+    expect([...bookings(stopped), ...bookings(other)]).toEqual([]);
+    expect(other.tms().opted_out).toBe(false);
+    expect((await botKeys(stopped)).at(-1)).toBe('stop.done');
+    expect(w.scheduler.next()).toBeNull();
+  }, 60_000);
+
+  it('goes on after a restart, at its own hour and with the same key; the booking is only read back', async () => {
+    const c = await confirming();
+    // As on 26 December: every write gets a 500 while reads work.
+    w.fake.failBefore(9999, 'reattempt');
+    w.fake.failBefore(9999, 'opt-out');
+    await c.say('yes');
+    await c.say('STOP');
+    await downFor(HOUR);
+    const due = (await optOutRow()).next_attempt_at!.getTime();
+    const [tries, asked] = [optOuts().length, reattempts().length];
+
+    const b = w.copy('app-b');
+    await b.scheduler.start();
+    expect(optOuts()).toHaveLength(tries);
+    expect(b.scheduler.next()).toBe(due);
+    await downFor(2 * HOUR, b);
+    expect(optOuts()).toHaveLength(tries + 2);
+
+    // Stopped for a day: the overdue try runs at the start.
+    w.fake.clearFaults();
+    jump(24 * HOUR);
+    await w.copy('app-c').scheduler.start();
+    expect(c.tms().opted_out).toBe(true);
+    expect(await optOutRow()).toMatchObject({ status: 'confirmed' });
+    expect(new Set(optOuts().map((r) => r.idem)).size).toBe(1);
+    expect(reattempts()).toHaveLength(asked);
+    expect(bookings(c)).toEqual([]);
+  }, 60_000);
+
+  it('the same when the TMS refuses the connection: it counts as a try, and shows as a problem', async () => {
+    const c = await w.chat({ language: 'en' });
+    w.fake.refuse(9999);
+    await c.say('STOP');
+    await downFor(3 * HOUR);
+    expect(await problems()).toEqual([['opt_out', 'unknown']]);
+    expect(optOuts().length).toBeLessThan(15);
+    w.fake.clearFaults();
+    await w.drain(2 * HOUR);
+    expect(c.tms().opted_out).toBe(true);
+  }, 60_000);
+
+  it('one that an older version gave up is tried again at the next start; one the TMS refused is left to a person', async () => {
+    const [gaveUp, refused] = [await w.chat({ language: 'en' }), await w.chat({ language: 'en' })];
+    w.fake.failBefore(9999);
+    await gaveUp.say('STOP');
+    await refused.say('STOP');
+    await w.db`update tms_writes set status = 'needs_human', next_attempt_at = null, finished_at = now(), background_tries = 5,
+      last_http = case when shipment_id = ${gaveUp.shipmentId} then 500 else 404 end`;
+    w.fake.clearFaults();
+    const b = w.copy('app-b');
+    await b.scheduler.start();
+    await b.drain();
+    expect([gaveUp.tms().opted_out, refused.tms().opted_out]).toEqual([true, false]);
+    expect(await problems()).toEqual([['opt_out', 'needs_human']]);
+  });
+});
+
 describe('Neon can sleep (rule 9)', () => {
   it('does not query the database while nothing is due', async () => {
     const counted = counting(w.db);

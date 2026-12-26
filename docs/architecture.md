@@ -164,6 +164,15 @@ In our own tenant the shipment and its NDR stay, because the TMS still lists the
 **26 December. The demo page tries 3 times to make a test NDR, then uses a saved one (section 9.5 said: send once, never retry).** The TMS answered 500 to every `POST /v1/sandbox/ndr` that day. A 5xx, a timeout or a network error is tried again; a 400, 401, 403 or 429 is not, and never leads to a saved parcel. A try whose answer was lost can leave one extra test NDR in the sandbox, which the sync may then contact like any new NDR; it is never a booking.
 The saved parcel is claimed in `ndrs.demo_claimed_at` under a lock, so two visitors never share one and the limit of 60 a day survives a restart. For 5 minutes after a failure the page skips the TMS call.
 
+**26 December. An opt-out is never given up (section 5.4).** The TMS answered 500 to our writes on 26 December. After the 5 background tries an `opt_out` write stays `unknown` and is sent once an hour with the same key until the TMS confirms it, also after a restart; every other kind still goes to a person.
+A refused connection counts as a try for it, one that an older version gave up is tried again at the next start, and a clear refusal (400, 404, 422) still ends it.
+
+**26 December. An error can name the field (section 9.1).** A 400, 422 `invalid_date`, `invalid_pincode` or `blocked_text` also carries `error.fields`, one text per wrong field, and the page shows it at that field; the test hooks keep the exact shape of 9.1.
+2,000 Hindi or Tamil characters are about 6 KB, over the 4 KB body limit, so a long message there gets 413; the chat page puts it back in the box and says it is too long.
+
+**26 December. Digits in the demo name (section 9.5).** `src/rules/demo-name.ts` allows letters and up to 5 digits, so no phone number or pincode is saved as a name; the page and the server share it.
+The masker leaves a name part without letters alone, so "Test Customer 10" does not hide the 10 of "kal 10 baje" from the LLM.
+
 ## Known limits
 
 - **28 TMS calls in 61 seconds per key.** The TMS allows 30 in 60 seconds, and we stay below it. Every start of a chat, booking, pincode check and read-back is one call, and all chats on one key share the 28. Different keys do not share.

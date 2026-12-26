@@ -350,9 +350,18 @@ export async function openWrites(db: Db): Promise<{ id: string; tenant_id: strin
 }
 
 // Writes that may have reached the TMS and were first sent before `before` (section 3.3, after a restart).
+// Not the opt-outs: those are sent again when they are due, however old they are.
 export async function oldUnclearWrites(db: Db, before: Date): Promise<{ id: string; tenant_id: string }[]> {
   return db<{ id: string; tenant_id: string }>`
-    select id, tenant_id from tms_writes where status in ('sending','unknown') and first_sent_at < ${before} order by first_sent_at`;
+    select id, tenant_id from tms_writes where status in ('sending','unknown') and kind <> 'opt_out' and first_sent_at < ${before} order by first_sent_at`;
+}
+
+// Opt-outs that an app version before 26 December gave up after its last try. One that the TMS clearly
+// refused stays with a person.
+export async function reopenOptOuts(db: Db, at: Date): Promise<void> {
+  await db`
+    update tms_writes set status = 'unknown', next_attempt_at = ${at}, finished_at = null
+    where kind = 'opt_out' and status = 'needs_human' and coalesce(last_http, 0) not in (400, 404, 422)`;
 }
 
 // What the customer accepted for this shipment and the TMS has not settled yet, in the order it is sent.
